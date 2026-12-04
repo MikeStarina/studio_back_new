@@ -1,76 +1,52 @@
 import { TOtpPurpose } from "../models/otp";
+import { OTP_TTL_MINUTES } from "../config";
+import { emailLayout, HEAD, INK, LIME, SURFACE, MUTED, FONT } from "./emailLayout";
 
 const titleByPurpose: Record<TOtpPurpose, string> = {
-  register: "Подтверждение регистрации",
+  register: "Подтверди почту",
   reset: "Восстановление пароля",
   change: "Смена пароля",
 };
 
 const leadTextByPurpose: Record<TOtpPurpose, string> = {
   register:
-    "Спасибо за регистрацию в PINHEAD STUDIO! Используйте код ниже, чтобы подтвердить вашу почту.",
+    "Спасибо за&nbsp;регистрацию в&nbsp;Пинхэд Студии! Введи этот код на&nbsp;сайте, чтобы подтвердить почту.",
   reset:
-    "Вы запросили восстановление пароля. Используйте код ниже, чтобы задать новый пароль.",
+    "Пришёл запрос на&nbsp;восстановление пароля. Введи этот код на&nbsp;сайте, чтобы задать новый пароль.",
   change:
-    "Вы запросили смену пароля. Используйте код ниже, чтобы подтвердить действие.",
+    "Пришёл запрос на&nbsp;смену пароля. Введи этот код на&nbsp;сайте, чтобы подтвердить её.",
+};
+
+const minutes = (n: number) => {
+  const tail =
+    n % 10 === 1 && n % 100 !== 11
+      ? "минуту"
+      : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)
+        ? "минуты"
+        : "минут";
+  return `${n}&nbsp;${tail}`;
 };
 
 export const otpTemplate = (code: string, purpose: TOtpPurpose): string => {
   const title = titleByPurpose[purpose];
-  const lead = leadTextByPurpose[purpose];
-
-  return `<!DOCTYPE html>
-<html lang="ru">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${title}</title>
-  </head>
-  <body style="margin:0;padding:0;background-color:#f6f6f6;">
-    <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f6f6f6;padding:24px 0;">
-      <tr>
-        <td align="center">
-          <table width="600" cellpadding="0" cellspacing="0" style="background-color:#ffffff;border-radius:8px;overflow:hidden;">
-            <tr>
-              <td style="padding:32px 40px 8px 40px;">
-                <span style="font-family:helvetica,arial,sans-serif;font-size:20px;color:#333333;">PINHEAD STUDIO</span>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:8px 40px;">
-                <h1 style="margin:0;font-family:helvetica,arial,sans-serif;font-size:24px;font-weight:normal;color:#333333;">${title}</h1>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:8px 40px;">
-                <p style="margin:0;font-family:arial,sans-serif;font-size:14px;line-height:21px;color:#555555;">${lead}</p>
-              </td>
-            </tr>
-            <tr>
-              <td align="center" style="padding:24px 40px;">
-                <div style="display:inline-block;background:#99ff00;border-radius:8px;padding:16px 32px;">
-                  <span style="font-family:'Courier New',monospace;font-size:34px;letter-spacing:8px;font-weight:bold;color:#111111;">${code}</span>
-                </div>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:0 40px 24px 40px;">
-                <p style="margin:0;font-family:arial,sans-serif;font-size:12px;line-height:18px;color:#999999;">
-                  Код действует ограниченное время. Если вы не запрашивали это письмо, просто проигнорируйте его.
-                </p>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:20px 40px;border-top:1px solid #eeeeee;">
-                <p style="margin:0;font-family:arial,sans-serif;font-size:12px;color:#999999;">
-                  PINHEAD STUDIO | +79313566552 | studio@pnhd.ru
-                </p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
+  const body = `
+  <tr><td class="px" style="padding:0 16px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${SURFACE};border-radius:24px;">
+      <tr><td class="card" style="padding:40px 40px 36px;color:${INK};">
+        <h1 class="h1" style="margin:0;${HEAD}font-size:40px;line-height:42px;color:${INK};">${title}</h1>
+        <p style="margin:16px 0 0;font-size:17px;line-height:25px;color:${INK};">${leadTextByPurpose[purpose]}</p>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0;">
+          <tr><td class="code" style="background:${LIME};border-radius:16px;padding:16px 18px 16px 28px;font-family:${FONT};font-size:48px;line-height:52px;font-weight:900;letter-spacing:10px;color:${INK};">${code}</td></tr>
+        </table>
+        <p style="margin:20px 0 0;font-size:14px;line-height:21px;color:${MUTED};">Код действует ${minutes(OTP_TTL_MINUTES)}. Никому его не&nbsp;сообщай, даже нам.</p>
+      </td></tr>
     </table>
-  </body>
-</html>`;
+  </td></tr>`;
+
+  return emailLayout({
+    title,
+    preheader: `Код: ${code}. Действует ${OTP_TTL_MINUTES} мин.`,
+    body,
+    note: "Если код просил не&nbsp;ты, просто не&nbsp;обращай внимания на&nbsp;письмо: без кода ничего не&nbsp;изменится.",
+  });
 };

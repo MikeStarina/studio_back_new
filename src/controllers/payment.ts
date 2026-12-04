@@ -36,8 +36,8 @@ export const getPaymentConfirmation = async (req: Request, res: Response, next: 
 
     const userMailData = {
       to: currentOrder!.owner_email,
-      subject: 'PNHD STUDIO | Ваш заказ оплачен',
-      payload: 'Ваш заказ успешно оплачен! Немного магии и скоро все будет готово!',
+      subject: 'Пинхэд Студия | Твой заказ оплачен',
+      payload: 'Твой заказ оплачен! Немного магии, и скоро всё будет готово.',
       html: await orderClientTemplate(mailData),
     };
 
