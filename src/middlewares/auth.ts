@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import ServerError from "../utils/server-error-class";
 import { ITokenPayload, verifyToken } from "../utils/auth-token";
 import { AUTH_COOKIE_NAME } from "../config";
-import { TUserRole } from "../models/user";
+import User, { TUserRole } from "../models/user";
 
 export type AuthRequest = Request & { user?: ITokenPayload };
 
@@ -23,14 +23,20 @@ export const authMiddleware = (
   }
 };
 
+// The role is read from the database, not the token: a role changed after login applies at once.
 export const requireRole =
   (...roles: TUserRole[]) =>
   (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return next(ServerError.error401("Требуется авторизация"));
     }
-    if (!roles.includes(req.user.role)) {
-      return next(ServerError.error401("Недостаточно прав доступа"));
-    }
-    return next();
+    User.findById(req.user.id, { role: 1 })
+      .lean()
+      .then((user) => {
+        if (!user) return next(ServerError.error401("Требуется авторизация"));
+        if (!roles.includes(user.role)) return next(ServerError.error403());
+        req.user = { id: req.user!.id, role: user.role };
+        return next();
+      })
+      .catch(next);
   };

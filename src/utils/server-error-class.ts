@@ -20,6 +20,11 @@ class ServerError extends Error {
     return new ServerError(401, errMessage)
   };
 
+  static error403(message?: string) {
+    const errMessage = message ? message : 'Недостаточно прав доступа';
+    return new ServerError(403, errMessage)
+  };
+
   static error404(message?: string) {
     const errMessage = message ? message : 'Информация не найдена';
     return new ServerError(404, errMessage)
