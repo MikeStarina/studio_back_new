@@ -7,6 +7,7 @@ import ServerError from "../utils/server-error-class";
 import { IReceiptItems, IOrderItem } from "types/orders";
 import { getPaymentConfirmation } from "./payment";
 import order from "../models/order";
+import { findActivePromocode, NO_PROMOCODE } from "./promocodes";
 
 export const createOrder = async (
   req: Request,
@@ -18,13 +19,24 @@ export const createOrder = async (
   const orderData = await req.body;
   const managerIds = [11750, 12254, 12044, 11746, 11892, 14544];
   const randomManagerId = managerIds[Math.floor(Math.random() * managerIds.length)];
+
+  // The cart keeps an applied code for days: a code switched off or expired since then gives no discount.
+  let activePromocode;
+  try {
+    activePromocode = await findActivePromocode(orderData.order_promocode?.name);
+  } catch (e) {
+    return next(e);
+  }
+
   const data = {
     owner_name: orderData.owner_name,
     owner_phone: orderData.owner_phone,
     owner_email: orderData.owner_email,
     total_price: orderData.order_total_price,
-    discounted_price: orderData.order_discounted_price,
-    promocode: orderData.order_promocode,
+    discounted_price: activePromocode
+      ? orderData.order_discounted_price
+      : orderData.order_total_price,
+    promocode: activePromocode ? activePromocode.toObject() : NO_PROMOCODE,
     order_key: orderData.order_key,
     order_details: orderData.items,
     isShipping: orderData.isShipping,
