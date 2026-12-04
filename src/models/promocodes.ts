@@ -30,7 +30,7 @@ const promocode = new mongoose.Schema<IPromocode>(
     },
     discounted_item: { type: String, default: "all" },
     // Price multiplier: 0.9 means 10% off. 1 for freeShipping.
-    discount_ratio: { type: Number, min: 0.01, max: 1, default: 1 },
+    discount_ratio: { type: Number, required: true, min: 0.01, max: 1, default: 1 },
     qty: { type: Number, default: -1 },
     message: { type: String, default: "" },
     // Codes created before these fields existed have neither: treat as active and open-ended.

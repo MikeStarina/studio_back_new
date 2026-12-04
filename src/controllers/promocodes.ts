@@ -32,9 +32,39 @@ const pickEditable = (body: Record<string, unknown>) =>
     EDITABLE_FIELDS.filter((key) => key in body).map((key) => [key, body[key]])
   );
 
-// freeShipping never changes item prices.
-const withRatioRule = (body: Record<string, unknown>) =>
-  body.mechanic === "freeShipping" ? { ...body, discount_ratio: 1 } : body;
+// Stored on an order that has no working promocode; same shape as the cart's empty promocode.
+export const NO_PROMOCODE = {
+  name: "",
+  mechanic: "discount",
+  discounted_item: "all",
+  discount_ratio: 1,
+  qty: -1,
+  message: "",
+};
+
+export const findActivePromocode = (rawName: unknown) => {
+  const name = String(rawName ?? "").trim().toUpperCase();
+  if (!name) return Promise.resolve(null);
+  return promocode.findOne({
+    name,
+    isActive: { $ne: false },
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+  });
+};
+
+// freeShipping never changes item prices; a discount must actually lower them.
+const withRatioRule = (
+  body: Record<string, unknown>,
+  current?: { mechanic: string; discount_ratio: number }
+) => {
+  if (body.mechanic === "freeShipping") return { ...body, discount_ratio: 1 };
+  const mechanic = body.mechanic ?? current?.mechanic ?? "discount";
+  const ratio = "discount_ratio" in body ? body.discount_ratio : current?.discount_ratio;
+  if (mechanic === "discount" && !(typeof ratio === "number" && ratio < 1)) {
+    throw ServerError.error400("Укажите размер скидки от 1 до 99%");
+  }
+  return body;
+};
 
 const assertName = (body: Record<string, unknown>, required: boolean) => {
   if (!required && !("name" in body)) return;
@@ -60,20 +90,9 @@ export const promocodesController = async (
   res: Response,
   next: NextFunction
 ) => {
-  const name = String(req.body?.user_promocode ?? "").trim().toUpperCase();
-
   try {
-    const found = name
-      ? await promocode.find({
-          name,
-          isActive: { $ne: false },
-          $or: [
-            { expiresAt: null },
-            { expiresAt: { $gt: new Date() } },
-          ],
-        })
-      : [];
-    res.status(200).send({ promocode: found });
+    const found = await findActivePromocode(req.body?.user_promocode);
+    res.status(200).send({ promocode: found ? [found] : [] });
   } catch (e) {
     next(e);
   }
@@ -129,9 +148,11 @@ export const updatePromocode = async (
   try {
     const body = pickEditable(req.body ?? {});
     assertName(body, false);
+    const current = await promocode.findById(req.params.id);
+    if (!current) return next(ServerError.error404("Промокод не найден"));
     const doc = await promocode.findByIdAndUpdate(
       req.params.id,
-      withRatioRule(body),
+      withRatioRule(body, current),
       { new: true, runValidators: true }
     );
     if (!doc) return next(ServerError.error404("Промокод не найден"));
