@@ -57,9 +57,9 @@ Create Environments **`stage`** and **`prod`**.
 Variables видны тем, у кого есть доступ к репо/environment — не публикуйте репо.
 
 Deploy triggers:
+- push to `prod` → environment **prod**. Задачи идут ветками и pull request'ами в `prod`; merge = выкладка.
+- `main` — прежняя версия API, в работе не используется. Откат на неё: Actions → **Deploy API** → Run workflow → ветка `main`.
 - push to `stage` → environment **stage**
-- push to `main` → environment **prod**
-- Actions → **Deploy API** → `workflow_dispatch` → выбрать `stage` / `prod`
 
 ### Phase 1b — stage data
 ```bash
