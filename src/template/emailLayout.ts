@@ -4,13 +4,19 @@
  * Вёрстка таблицами и стилями в атрибутах: так письмо одинаково выглядит в Gmail, Яндекс Почте, Mail.ru и Outlook.
  * Тёмную тему письмо не поддерживает (color-scheme: light only): Apple Mail и Outlook оставляют его светлым,
  * а логотип лежит на белой подложке-градиенте: приложения Gmail в тёмной теме перекрашивают цвет фона, но не градиент.
+ *
+ * Шрифт сайта (Roboto Condensed) подключается ссылкой на Google Fonts. Её понимают Apple Mail на Mac и iPhone;
+ * Gmail, Outlook, Mail.ru и большинство других почт подключённые шрифты вырезают и показывают Arial.
+ * Сжатый Arial Narrow в запасе не держим: на iPhone его нет, а на Mac он выглядит грубо с жирностью 900.
+ * Ссылка скрыта от Outlook для Windows: при подключённом шрифте он сбивается на Times New Roman.
  */
 export const INK = "#050505";
 export const LIME = "#b4fb53";
 export const SURFACE = "#f4f4f4";
 export const LINE = "#cfcfcf";
 export const MUTED = "#8a8a84";
-export const FONT = "'Roboto Condensed','Arial Narrow',Arial,sans-serif";
+export const FONT = "'Roboto Condensed',Arial,Helvetica,sans-serif";
+const FONT_CSS = "https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;700;900&amp;display=swap";
 export const HEAD = `font-family:${FONT};font-weight:900;text-transform:uppercase;letter-spacing:0.01em;`;
 
 export const SITE = "https://studio.pnhd.ru";
@@ -30,7 +36,7 @@ export const rub = (n: number): string =>
   `${(Number(n) || 0).toLocaleString("ru-RU", { maximumFractionDigits: 2 }).replace(/\s/g, "&nbsp;")}&nbsp;₽`;
 
 /*
- * В части шрифтов (Roboto Condensed, Arial Narrow) неразрывный пробел шире обычного, и в капсе это заметно.
+ * В Roboto Condensed неразрывный пробел шире обычного, и в капсе это заметно.
  * Поэтому связки «слово&nbsp;слово» выводим обычным пробелом внутри white-space:nowrap.
  */
 const tie = (html: string) =>
@@ -49,13 +55,14 @@ export const emailLayout = ({ title, preheader, body, note }: TLayout): string =
 <meta name="color-scheme" content="light only">
 <meta name="supported-color-schemes" content="light only">
 <title>${esc(title)}</title>
+<!--[if !mso]><!--><link href="${FONT_CSS}" rel="stylesheet" type="text/css"><!--<![endif]-->
 <style>
   :root { color-scheme: light only; supported-color-schemes: light only; }
   a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; }
   @media (max-width: 620px) {
     .px { padding-left: 20px !important; padding-right: 20px !important; }
     .card { padding: 28px 20px !important; border-radius: 20px !important; }
-    .h1 { font-size: 32px !important; line-height: 34px !important; }
+    .h1 { font-size: 28px !important; line-height: 30px !important; }
     .code { font-size: 40px !important; letter-spacing: 8px !important; }
     .stack { display: block !important; width: 100% !important; padding-bottom: 0 !important; }
     .stack-r { display: block !important; width: 100% !important; text-align: left !important; padding-left: 0 !important; padding-top: 2px !important; }
