@@ -45,7 +45,7 @@ export const otpTemplate = (code: string, purpose: TOtpPurpose): string => {
 
   return emailLayout({
     title,
-    preheader: `Код: ${code}. Действует ${OTP_TTL_MINUTES} мин.`,
+    preheader: `Код подтверждения внутри письма. Действует ${OTP_TTL_MINUTES} мин.`,
     body,
     note: "Если код просил не&nbsp;ты, просто не&nbsp;обращай внимания на&nbsp;письмо: без кода ничего не&nbsp;изменится.",
   });

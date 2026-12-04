@@ -13,9 +13,8 @@ import path from "node:path";
 import product from "../models/product";
 import promocode from "../models/promocodes";
 import { otpTemplate } from "../template/otpTemplate";
-import { orderClientTemplate } from "../template/orderClientTemplate";
+import { orderClientTemplate, toAbsoluteUrl } from "../template/orderClientTemplate";
 import { IMailOrderdata } from "../types/orders";
-import { PUBLIC_API_URL } from "../config";
 
 dotenv.config();
 
@@ -38,7 +37,7 @@ const run = async () => {
 
   const sizes = (names: string[], counts: number[]) =>
     names.map((name, i) => ({ name, qty: 10, userQty: counts[i] ?? 0, _id: name }));
-  const asset = (url: unknown) => `${PUBLIC_API_URL}${url}`;
+  const asset = toAbsoluteUrl;
 
   const withPrints = [
     {
@@ -90,6 +89,7 @@ const run = async () => {
     ["otp-change.html", otpTemplate("4827", "change")],
     ["order-prints-delivery.html", orderClientTemplate(order({ order_details: withPrints, isShipping: true, total_price: 13400, shipping_price: 390, discounted_price: 13400 }))],
     ["order-prints-delivery-promo.html", orderClientTemplate(order({ order_details: withPrints, isShipping: true, total_price: 13400, shipping_price: 390, discounted_price: Math.round(13400 * promoData.discount_ratio), promocode: promoData }))],
+    ["order-staff-created.html", orderClientTemplate(order({ order_details: withPrints, isShipping: true, total_price: 13400, shipping_price: 390, discounted_price: Math.round(13400 * promoData.discount_ratio), promocode: promoData }), { title: "Новый заказ с сайта", lead: "Заказ №6750f0c2a1b2c3d4e5f60718 создан и ожидает оплаты." })],
     ["order-plain-pickup.html", orderClientTemplate(order({ order_details: withoutPrints, isShipping: false, total_price: 3 * Number(plain.price), shipping_price: 0, discounted_price: 3 * Number(plain.price) }))],
     ["order-plain-pickup-promo.html", orderClientTemplate(order({ order_details: withoutPrints, isShipping: false, total_price: 3 * Number(plain.price), shipping_price: 0, discounted_price: Math.round(3 * Number(plain.price) * promoData.discount_ratio), promocode: promoData }))],
   ];
