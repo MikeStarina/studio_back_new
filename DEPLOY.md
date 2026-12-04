@@ -33,14 +33,22 @@ Cloud resources and DNS are created in the [Yandex Cloud console](https://consol
 ### Phase 2b — GitHub
 Create Environments **`stage`** and **`prod`**.
 
-**Secrets** (только ключи доступа; Environment → Secrets):
+**Secrets** (все пароли и ключи; Environment или Repository → Secrets):
 
 | Secret | Purpose |
 |--------|---------|
 | `YC_SA_JSON` | SA key JSON |
 | `SSH_KEY` | private deploy SSH key |
+| `JWT_SECRET` | подпись сессий: случайная строка от 48 символов |
+| `MAIL_PASS`, `STOCK_TOKEN`, `PAYMENT_AUTH` | почта, вебхук остатков, платежи |
+| `CDEK_CLIENT_ID`, `CDEK_CLIENT_SECRET` | доступ к API СДЭК |
+| `YANDEX_S3_ACCESS_KEY_ID`, `YANDEX_S3_SECRET_ACCESS_KEY` | хранилище файлов |
+| `CORS_ORIGINS` | необязательно: дополнительные адреса сайта через запятую (локальная разработка) |
 
-**Variables** (Environment → Variables) — удобнее править, берутся workflow’ом в `.env` на VM. Список как в `.env.deploy.template` / `.env.example`, плюс:
+Пароли и ключи нельзя держать в Variables: лог выкладки печатает их открыто, а лог открытого репозитория
+читает любой пользователь GitHub. В логе маскируются только Secrets.
+
+**Variables** (Environment → Variables) — только несекретные настройки, берутся workflow’ом в `.env` на VM. Список как в `.env.deploy.template` / `.env.example`, плюс:
 
 | Variable | Example stage / prod |
 |----------|----------------------|
@@ -52,9 +60,10 @@ Create Environments **`stage`** and **`prod`**.
 | `PUBLIC_API_URL` | `https://api-stage.pnhd.ru` / `https://api.pnhd.ru` |
 | `COOKIE_DOMAIN` | `.pnhd.ru` |
 | `COOKIE_CROSS_SITE` | `false` |
-| `JWT_SECRET`, `MAIL_*`, `PAYMENT_AUTH`, `CDEK_*`, `YANDEX_S3_*`, … | из текущего `.env` |
+| `MAIL_LOGIN`, адреса `CDEK_*`, `YANDEX_S3_BUCKET` и префиксы, … | из текущего `.env` |
 
-Variables видны тем, у кого есть доступ к репо/environment — не публикуйте репо.
+Сессионная кука ставится с `SameSite=Lax` (`COOKIE_CROSS_SITE=false`): сайт и API должны быть на одном домене
+второго уровня. Браузерные запросы к API принимаются только с `FRONTEND_URL` и адресов из `CORS_ORIGINS`.
 
 Deploy triggers:
 - push to `prod` → environment **prod**. Задачи идут ветками и pull request'ами в `prod`; merge = выкладка.

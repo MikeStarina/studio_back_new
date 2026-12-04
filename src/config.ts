@@ -24,6 +24,15 @@ export const JWT_EXPIRES_IN = getEnv("JWT_EXPIRES_IN", "7d");
 export const FRONTEND_URL = getEnv("FRONTEND_URL", "http://localhost:3000");
 
 /**
+ * Browser origins allowed to read API answers and send the session cookie:
+ * the site itself plus CORS_ORIGINS (comma-separated, e.g. a local dev site).
+ * Requests without an Origin header (server-side, curl) are not affected.
+ */
+export const CORS_ORIGINS = [FRONTEND_URL, ...getEnv("CORS_ORIGINS", "").split(",")]
+  .map((origin) => origin.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+
+/**
  * Public base URL of this API (no trailing slash), used in emails/templates
  * for absolute links to uploads. Examples:
  *   https://api.pnhd.ru
@@ -49,6 +58,9 @@ export const COOKIE_DOMAIN =
  *
  * Override with COOKIE_CROSS_SITE=true|false. Otherwise: on in production, or
  * when FRONTEND_URL is not localhost.
+ *
+ * SameSite=None lets any website send requests with the visitor's session, so
+ * keep it off whenever the frontend and API share a site.
  */
 const explicitCrossSite = (
   parsed.COOKIE_CROSS_SITE ?? process.env.COOKIE_CROSS_SITE ?? ""
