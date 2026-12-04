@@ -17,3 +17,5 @@ node_modules
 
 # Typescript build result
 dist
+# Email previews (npm run preview:emails)
+email-previews

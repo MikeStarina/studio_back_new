@@ -173,8 +173,8 @@ export const createOrder = async (
 
         const userMailData = {
           to: newOrderSave!.owner_email,
-          subject: 'PNHD STUDIO | Заказ создан',
-          payload: 'Скоро пришлем ссылку для оплаты',
+          subject: 'Пинхэд Студия | Заказ создан',
+          payload: 'Скоро пришлём ссылку на оплату',
           html: await orderClientTemplate(mailData),
         };
         const staffMailData = {

@@ -4,9 +4,9 @@ import { otpTemplate } from "../template/otpTemplate";
 import { TOtpPurpose } from "../models/otp";
 
 const subjectByPurpose: Record<TOtpPurpose, string> = {
-  register: "Код подтверждения регистрации — PINHEAD STUDIO",
-  reset: "Код восстановления пароля — PINHEAD STUDIO",
-  change: "Код смены пароля — PINHEAD STUDIO",
+  register: "Код подтверждения почты — Пинхэд Студия",
+  reset: "Код для восстановления пароля — Пинхэд Студия",
+  change: "Код для смены пароля — Пинхэд Студия",
 };
 
 /**
@@ -20,7 +20,7 @@ export const sendOtpEmail = async (
   await sendMail({
     to: email,
     subject: subjectByPurpose[purpose],
-    payload: `Ваш код: ${code}`,
+    payload: `Твой код: ${code}`,
     html: otpTemplate(code, purpose),
   });
 };
