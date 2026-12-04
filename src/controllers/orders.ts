@@ -181,11 +181,15 @@ export const createOrder = async (
           to: 'studio@pnhd.ru',
           subject: `Заказ №${newOrderSave!._id} ожидает оплаты` ,
           payload: '',
-          html: await orderClientTemplate(mailData)
+          html: orderClientTemplate(mailData, {
+            title: 'Новый заказ с сайта',
+            lead: `Заказ №${newOrderSave!._id} создан и ожидает оплаты.`,
+          }),
         };
 
-        sendMail(userMailData) //письмо клиенту
-        sendMail(staffMailData) //письмо наше
+        // Заказ уже сохранён: сбой почты не должен ронять ответ и процесс.
+        sendMail(userMailData).catch((error) => console.error('order mail to client failed:', error));
+        sendMail(staffMailData).catch((error) => console.error('order mail to staff failed:', error));
 
         return res.send({ paymentUrl, id: newOrderSave._id });
       }

@@ -11,19 +11,17 @@ const SIDES = [
   { key: "rsleeve_print", label: "П.&nbsp;рукав", short: "п.&nbsp;рукав" },
 ] as const;
 
-const toAbsoluteUrl = (url: string) => {
-  const trimmed = url.trim();
+export const toAbsoluteUrl = (url: unknown) => {
+  const trimmed = typeof url === "string" ? url.trim() : "";
   if (!trimmed) return "";
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   return `${PUBLIC_API_URL}${trimmed.startsWith("/") ? trimmed : `/${trimmed}`}`;
 };
 
 /* Старые заказы описывают печать строкой: «Файл: <url>, Превью: <url>; Размер: <размер> см. ...». */
-const getPreview = (str: string) =>
-  toAbsoluteUrl(str ? str.slice(str.indexOf("Превью: ") + 8, str.indexOf("; Размер")) : "");
-const getPrintFile = (str: string) =>
-  toAbsoluteUrl(str ? str.slice(str.indexOf("Файл: ") + 6, str.indexOf(", Превью:")) : "");
-const getPrintSize = (str: string) => str.slice(str.indexOf("Размер:") + 8, str.indexOf("см.") + 2);
+const getPreview = (str: string) => toAbsoluteUrl(/Превью:\s*(.*?);\s*Размер/.exec(str)?.[1]);
+const getPrintFile = (str: string) => toAbsoluteUrl(/Файл:\s*(.*?),\s*Превью:/.exec(str)?.[1]);
+const getPrintSize = (str: string) => /Размер:\s*(.*?см)\./.exec(str)?.[1] ?? "";
 
 const fileButton = (href: string, label: string) =>
   `<a href="${esc(href)}" target="_blank" style="display:inline-block;background:${LIME};color:${INK};border-radius:999px;padding:8px 16px;font-size:13px;line-height:16px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;text-decoration:none;white-space:nowrap;">${label}</a>`;
@@ -40,13 +38,13 @@ const sizesText = (qty: TOrderItem["qty"]) =>
 const legacyPrints = (item: TOrderItem) => {
   const sides = SIDES.map((side) => ({ ...side, str: item[side.key] || "" }))
     .map((side) => ({ ...side, preview: getPreview(side.str), file: getPrintFile(side.str) }))
-    .filter((side) => side.preview);
+    .filter((side) => side.preview || side.file);
   if (!sides.length) return "";
-  const printing = sides.map((side) => `${side.short} ${esc(getPrintSize(side.str))}`).join(", ");
+  const printing = sides.map((side) => [side.short, esc(getPrintSize(side.str))].filter(Boolean).join(" ")).join(", ");
   const tiles = sides
     .map(
       (side) => `<div style="display:inline-block;vertical-align:top;width:120px;margin:12px 8px 0 0;">
-        <img src="${esc(side.preview)}" width="120" height="120" alt="${side.label.replace(/&nbsp;/g, " ")}" style="display:block;width:120px;height:120px;border:0;border-radius:12px;background:${SURFACE};object-fit:contain;">
+        ${side.preview ? `<img src="${esc(side.preview)}" width="120" height="120" alt="${side.label}" style="display:block;width:120px;height:120px;border:0;border-radius:12px;background:${SURFACE};object-fit:contain;">` : ""}
         ${side.file ? `<div style="margin-top:8px;">${fileButton(side.file, side.label)}</div>` : ""}
       </div>`
     )
@@ -91,7 +89,10 @@ const sumRow = (label: string, value: string, strong = false) => `<tr>
   <td align="right" style="padding:12px 0 12px 16px;border-bottom:1px solid ${LINE};font-size:${strong ? 20 : 15}px;line-height:21px;color:${INK};white-space:nowrap;${strong ? "font-weight:900;" : ""}">${value}</td>
 </tr>`;
 
-export const orderClientTemplate = (data: IMailOrderdata) => {
+type TStaffNote = { title: string; lead: string };
+
+/** Письмо о заказе. Без `staff` — покупателю; со `staff` — сотрудникам: свой заголовок и текст, без блока контактов. */
+export const orderClientTemplate = (data: IMailOrderdata, staff?: TStaffNote) => {
   const {
     owner_name,
     owner_phone,
@@ -102,11 +103,11 @@ export const orderClientTemplate = (data: IMailOrderdata) => {
     total_price,
     promocode,
     discounted_price,
-    shipping_price,
     order_details,
   } = data;
   const hasPromo = Boolean(promocode?.name);
-  const freeShipping = promocode?.mechanic === "freeShipping";
+  const paidShipping = isShipping && promocode?.mechanic !== "freeShipping";
+  const shipping_price = Number(data.shipping_price) || 0;
   const address = isShipping
     ? [shipping_city?.city, shipping_point?.name, shipping_point?.location?.address].filter(Boolean).map(esc).join(", ")
     : "";
@@ -118,24 +119,25 @@ export const orderClientTemplate = (data: IMailOrderdata) => {
         <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
           <td width="44" height="44" align="center" valign="middle" style="width:44px;height:44px;border-radius:22px;background:${LIME};color:${INK};font-size:24px;line-height:44px;font-weight:700;">&#10003;</td>
         </tr></table>
-        <h1 class="h1" style="margin:24px 0 0;${HEAD}font-size:40px;line-height:42px;color:#ffffff;">Спасибо за&nbsp;заказ!</h1>
-        <p style="margin:16px 0 0;font-size:17px;line-height:25px;color:#ffffff;">Мы скоро свяжемся с&nbsp;тобой, чтобы подтвердить детали принтов и&nbsp;сроки выполнения заказа.</p>
+        <h1 class="h1" style="margin:24px 0 0;${HEAD}font-size:40px;line-height:42px;color:#ffffff;">${staff ? esc(staff.title) : "Спасибо за&nbsp;заказ!"}</h1>
+        <p style="margin:16px 0 0;font-size:17px;line-height:25px;color:#ffffff;">${staff ? esc(staff.lead) : "Мы скоро свяжемся с&nbsp;тобой, чтобы подтвердить детали принтов и&nbsp;сроки выполнения заказа."}</p>
       </td></tr>
     </table>
   </td></tr>
 
   <tr><td class="px" style="padding:40px 32px 0;">
-    <h2 style="margin:0;${HEAD}font-size:24px;line-height:28px;color:${INK};">В&nbsp;твоём заказе</h2>
+    <h2 style="margin:0;${HEAD}font-size:24px;line-height:28px;color:${INK};">${staff ? "В&nbsp;заказе" : "В&nbsp;твоём заказе"}</h2>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${order_details.map(itemRow).join("")}</table>
   </td></tr>
 
   <tr><td class="px" style="padding:8px 32px 0;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-      ${sumRow("Стоимость заказа", rub(total_price), !(isShipping && !freeShipping) && !hasPromo)}
-      ${isShipping && !freeShipping ? sumRow("Доставка", rub(shipping_price)) : ""}
-      ${isShipping && !freeShipping ? sumRow("Полная стоимость", rub(total_price + shipping_price), !hasPromo) : ""}
+      ${sumRow("Стоимость заказа", rub(total_price), !paidShipping && !hasPromo)}
+      ${paidShipping ? sumRow("Доставка", rub(shipping_price)) : ""}
+      ${paidShipping ? sumRow("Полная стоимость", rub(total_price + shipping_price), !hasPromo) : ""}
       ${hasPromo ? sumRow("Промокод", esc(promocode.name)) : ""}
-      ${hasPromo ? sumRow("Стоимость со&nbsp;скидкой", rub(discounted_price), true) : ""}
+      ${hasPromo ? sumRow("Стоимость со&nbsp;скидкой", rub(discounted_price), !paidShipping) : ""}
+      ${hasPromo && paidShipping ? sumRow("Итого с&nbsp;доставкой", rub(discounted_price + shipping_price), true) : ""}
     </table>
   </td></tr>
 
@@ -154,10 +156,12 @@ export const orderClientTemplate = (data: IMailOrderdata) => {
     </table>
   </td></tr>`;
 
+  const names = order_details.map((item) => item.name).join(", ");
   return emailLayout({
-    title: "Спасибо за заказ",
-    preheader: `В твоём заказе: ${order_details.map((item) => item.name).join(", ")}.`,
+    title: staff ? staff.title : "Спасибо за заказ",
+    preheader: staff ? `${owner_name}: ${names}.` : `В твоём заказе: ${names}.`,
     body,
-    note: "Письмо пришло после заказа на&nbsp;studio.pnhd.ru.",
+    note: staff ? "Письмо для сотрудников: копия заказа с&nbsp;сайта studio.pnhd.ru." : "Письмо пришло после заказа на&nbsp;studio.pnhd.ru.",
+    contacts: !staff,
   });
 };

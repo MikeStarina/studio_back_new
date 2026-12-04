@@ -38,14 +38,22 @@ export const rub = (n: number): string =>
 /*
  * В Roboto Condensed неразрывный пробел шире обычного, и в капсе это заметно.
  * Поэтому связки «слово&nbsp;слово» выводим обычным пробелом внутри white-space:nowrap.
+ * Меняем только текст между тегами: атрибуты (alt, href) остаются как есть.
  */
 const tie = (html: string) =>
-  html.replace(/[^\s<>]+(?:&nbsp;[^\s<>]+)+/g, (chain) => `<span style="white-space:nowrap;">${chain.replace(/&nbsp;/g, " ")}</span>`);
+  html
+    .split(/(<[^>]+>)/)
+    .map((part) =>
+      part.startsWith("<")
+        ? part
+        : part.replace(/[^\s]+(?:&nbsp;[^\s]+)+/g, (chain) => `<span style="white-space:nowrap;">${chain.replace(/&nbsp;/g, " ")}</span>`)
+    )
+    .join("");
 
-type TLayout = { title: string; preheader: string; body: string; note: string };
+type TLayout = { title: string; preheader: string; body: string; note: string; contacts?: boolean };
 
 /** Страница письма: логотип, содержимое, блок «Есть вопрос?» и подвал. */
-export const emailLayout = ({ title, preheader, body, note }: TLayout): string => tie(`<!DOCTYPE html>
+export const emailLayout = ({ title, preheader, body, note, contacts = true }: TLayout): string => tie(`<!DOCTYPE html>
 <html lang="ru" xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8">
@@ -81,7 +89,7 @@ export const emailLayout = ({ title, preheader, body, note }: TLayout): string =
 
 ${body}
 
-  <tr><td class="px" style="padding:40px 16px 0;">
+${contacts ? `  <tr><td class="px" style="padding:40px 16px 0;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${SURFACE};border-radius:20px;">
       <tr><td style="padding:24px 24px 26px;">
         <p style="margin:0;${HEAD}font-size:18px;line-height:22px;color:${INK};">Есть вопрос?</p>
@@ -92,7 +100,7 @@ ${body}
         <p style="margin:6px 0 0;font-size:13px;line-height:19px;color:${MUTED};">Работаем ежедневно с&nbsp;10:00 до&nbsp;20:00</p>
       </td></tr>
     </table>
-  </td></tr>
+  </td></tr>` : ""}
 
   <tr><td class="px" style="padding:28px 32px 0;font-size:12px;line-height:18px;color:${MUTED};">
     ${note}<br>

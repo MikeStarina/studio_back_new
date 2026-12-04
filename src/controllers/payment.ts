@@ -53,7 +53,10 @@ export const getPaymentConfirmation = async (req: Request, res: Response, next: 
       to: 'studio@pnhd.ru',
       subject: `Новый заказ ${currentOrder!._id}` ,
       payload: order_details_string,
-      html: await orderClientTemplate(mailData)
+      html: orderClientTemplate(mailData, {
+        title: 'Заказ оплачен',
+        lead: `Заказ №${currentOrder!._id} оплачен, можно брать в работу.`,
+      }),
     };
 
 
