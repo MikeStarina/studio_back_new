@@ -66,8 +66,8 @@ export const validatorStockImport = celebrate({
       .items(
         Joi.object().keys({
           row: Joi.number().integer().min(1),
-          slug: Joi.string().trim().min(1).max(200).required(),
-          size: Joi.string().trim().min(1).max(50).required(),
+          slug: Joi.string().trim().allow("").max(200).required(),
+          size: Joi.string().trim().allow("").max(50).required(),
           qty: Joi.alternatives(
             Joi.number(),
             Joi.string().allow("").max(30)
