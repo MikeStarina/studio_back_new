@@ -59,6 +59,27 @@ export const validatorReset = celebrate({
   }),
 });
 
+export const validatorStockImport = celebrate({
+  body: Joi.object().keys({
+    dryRun: Joi.boolean().default(true),
+    rows: Joi.array()
+      .items(
+        Joi.object().keys({
+          row: Joi.number().integer().min(1),
+          slug: Joi.string().trim().allow("").max(200).required(),
+          size: Joi.string().trim().allow("").max(50).required(),
+          qty: Joi.alternatives(
+            Joi.number(),
+            Joi.string().allow("").max(30)
+          ).required(),
+        })
+      )
+      .min(1)
+      .max(5000)
+      .required(),
+  }),
+});
+
 export const validatorChangePassword = celebrate({
   body: Joi.object().keys({
     code: otpField,

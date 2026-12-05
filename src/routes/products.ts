@@ -9,6 +9,11 @@ import {
   uploadProductPhoto,
   deleteProductPhoto,
 } from "../controllers/products";
+import {
+  exportStockCsv,
+  importStock,
+} from "../controllers/products-stock-csv";
+import { validatorStockImport } from "../validator/validator";
 import { authMiddleware, requireRole } from "../middlewares/auth";
 
 const router = Router();
@@ -17,6 +22,9 @@ const adminOnly = [authMiddleware, requireRole("admin")];
 
 router.get("/", getProducts);
 router.post("/", ...adminOnly, createProduct);
+// Must stay above "/:id".
+router.get("/stock.csv", ...adminOnly, exportStockCsv);
+router.post("/stock-import", ...adminOnly, validatorStockImport, importStock);
 router.get("/:id", ...adminOnly, getProductById);
 router.patch("/:id", ...adminOnly, updateProduct);
 router.delete("/:id", ...adminOnly, deleteProduct);
