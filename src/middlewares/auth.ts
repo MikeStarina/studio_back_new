@@ -6,37 +6,35 @@ import User, { TUserRole } from "../models/user";
 
 export type AuthRequest = Request & { user?: ITokenPayload };
 
-export const authMiddleware = (
+// Role and token version are read from the database, not the token:
+// a changed role applies at once, and a changed password ends older sessions.
+export const authMiddleware = async (
   req: AuthRequest,
   res: Response,
   next: NextFunction
 ) => {
+  const token = req.cookies?.[AUTH_COOKIE_NAME];
+  if (!token) {
+    return next(ServerError.error401("Требуется авторизация"));
+  }
   try {
-    const token = req.cookies?.[AUTH_COOKIE_NAME];
-    if (!token) {
-      return next(ServerError.error401("Требуется авторизация"));
+    const payload = verifyToken(token);
+    const user = await User.findById(payload.id, { role: 1, tokenVersion: 1 }).lean();
+    if (!user || (user.tokenVersion ?? 0) !== (payload.v ?? 0)) {
+      return next(ServerError.error401("Недействительный или истёкший токен"));
     }
-    req.user = verifyToken(token);
+    req.user = { id: payload.id, role: user.role };
     return next();
   } catch {
     return next(ServerError.error401("Недействительный или истёкший токен"));
   }
 };
 
-// The role is read from the database, not the token: a role changed after login applies at once.
 export const requireRole =
   (...roles: TUserRole[]) =>
   (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return next(ServerError.error401("Требуется авторизация"));
     }
-    User.findById(req.user.id, { role: 1 })
-      .lean()
-      .then((user) => {
-        if (!user) return next(ServerError.error401("Требуется авторизация"));
-        if (!roles.includes(user.role)) return next(ServerError.error403());
-        req.user = { id: req.user!.id, role: user.role };
-        return next();
-      })
-      .catch(next);
+    return roles.includes(req.user.role) ? next() : next(ServerError.error403());
   };

@@ -28,7 +28,8 @@ const isValidationError = (err: unknown): boolean =>
 
 const safeDeleteStorageUrl = async (url?: string | null) => {
   const key = url ? keyFromCdnUrl(url) : null;
-  if (!key) return;
+  // The address comes from a request body: only this section's own folder may be cleaned up.
+  if (!key?.startsWith(`${getBannersPrefix()}/`)) return;
   try {
     await deleteObjectByKey(key);
   } catch (err) {

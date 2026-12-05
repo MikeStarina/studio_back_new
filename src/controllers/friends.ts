@@ -19,7 +19,7 @@ export const getFriends = (req: Request, res: Response) => {
 export const getFriend = (req: Request, res: Response) => {
 
   const { friend } = req.body;
-  return friends.findOne({ friend: friend  })
+  return friends.findOne({ friend: String(friend ?? "") })
     .then((friends) => { res.status(200).send({ data: friends }) })
     .catch(() => { res.status(500).send({ message: "Server Error" })})
 

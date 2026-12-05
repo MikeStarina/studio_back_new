@@ -10,6 +10,7 @@ export interface IUser {
   passwordHash: string;
   role: TUserRole;
   isVerified: boolean;
+  tokenVersion: number;
 }
 
 export interface IUserMethods {
@@ -37,12 +38,15 @@ const userSchema = new mongoose.Schema<IUser, UserModel, IUserMethods>(
       required: true,
     },
     isVerified: { type: Boolean, default: false },
+    // Grows with every password change: sessions opened before it stop working.
+    tokenVersion: { type: Number, default: 0 },
   },
   {
     timestamps: true,
     toJSON: {
       transform(_doc, ret) {
         delete ret.passwordHash;
+        delete ret.tokenVersion;
         delete ret.__v;
         return ret;
       },

@@ -92,13 +92,25 @@ const assertTags = (body: Record<string, unknown>) => {
   }
 };
 
-export const getProducts = async (req: Request, res: Response) => {
-  const params = req.query;
-  console.log("request");
-  const products = await product
-    .find({ ...params })
-    .sort({ order: 1, createdAt: 1 });
-  return res.status(200).send({ data: products });
+export const getProducts = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  // Only plain `field=value` pairs reach the database: nested values and `$` keys would act as Mongo operators.
+  const filter = Object.fromEntries(
+    Object.entries(req.query).filter(
+      ([key, value]) => typeof value === "string" && !key.startsWith("$")
+    )
+  );
+  try {
+    const products = await product
+      .find(filter)
+      .sort({ order: 1, createdAt: 1 });
+    return res.status(200).send({ data: products });
+  } catch {
+    return next(ServerError.error500());
+  }
 };
 
 export const getProductById = async (

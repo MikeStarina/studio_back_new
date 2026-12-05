@@ -7,6 +7,8 @@ export const requestLogger = expressWinston.logger({
     new winston.transports.File({ filename: 'request.log' }),
   ],
   format: winston.format.json(),
+  // The session cookie in a log file would let its reader act as that user.
+  headerBlacklist: ['cookie', 'authorization'],
 });
 
 // логер ошибок
