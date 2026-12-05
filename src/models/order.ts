@@ -139,10 +139,12 @@ export interface IOrder {
   ];
   isPayed: boolean;
   roistat: string;
+  isTest?: boolean;
 }
 
 const orderSchema = new mongoose.Schema<IOrder>({
   roistat: {type: String, required: false},
+  isTest: { type: Boolean, default: false },
   order_key: { type: String, required: false },
   owner_name: { type: String, minlength: 1, maxlength: 40, required: false},
   owner_phone: { type: String, required: false },
@@ -248,7 +250,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
   shipping_price: {type: Number},
   isPayed: { type: Boolean, default: false },
   order_status: { type: String, default: "created" },
-  createdAt: { type: Date, default: Date.now() },
+  createdAt: { type: Date, default: Date.now },
   comment: { type: String },
   order_details: [
     {

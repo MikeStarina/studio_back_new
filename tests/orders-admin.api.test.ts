@@ -1,0 +1,307 @@
+/**
+ * HTTP tests for the admin orders list against a running API and its own database.
+ * Never point them at production: they create and delete a user and orders.
+ *
+ *   API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27117 npm run test:api
+ */
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import mongoose from "mongoose";
+import bcrypt from "bcryptjs";
+
+const API_URL = process.env.API_URL ?? "";
+const DBURL = process.env.DBURL ?? "";
+const ADMIN_EMAIL = "orders-admin-api-test@example.com";
+const USER_EMAIL = "orders-user-api-test@example.com";
+const PASSWORD = "orders-admin-api-test-password";
+const PREFIX = "APITEST";
+
+if (!API_URL || !DBURL || /pnhd\.ru/.test(API_URL)) {
+  throw new Error("Set API_URL and DBURL to a local API and its test database");
+}
+
+let adminCookie = "";
+let userCookie = "";
+
+const call = async (method: string, path: string, body?: unknown, cookie = adminCookie) => {
+  const res = await fetch(`${API_URL}${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? JSON.parse(text) : null };
+};
+
+const orders = () => mongoose.connection.db!.collection("orders");
+const users = () => mongoose.connection.db!.collection("users");
+
+// The order date is the creation time of its _id (the stored createdAt is not reliable).
+const orderId = (iso: string) => mongoose.Types.ObjectId.createFromTime(Date.parse(iso) / 1000);
+
+const item = (extra: Record<string, unknown> = {}) => ({
+  name: "Футболка",
+  color: "Белый",
+  qtyAll: 2,
+  item_price: 2000,
+  printPrice: 0,
+  ...extra,
+});
+
+const insert = async (iso: string, fields: Record<string, unknown>) => {
+  const _id = orderId(iso);
+  await orders().insertOne({
+    _id,
+    owner_name: `${PREFIX} Иван`,
+    owner_phone: "79990001122",
+    owner_email: "ivan@example.com",
+    order_key: `${PREFIX}-key-${_id.toHexString()}`,
+    total_price: 1000,
+    discounted_price: 1000,
+    isShipping: false,
+    order_details: [item()],
+    promocode: { name: "" },
+    ...fields,
+  });
+  return _id.toHexString();
+};
+
+const cleanup = async () => {
+  await orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
+  await users().deleteMany({ email: { $in: [ADMIN_EMAIL, USER_EMAIL] } });
+};
+
+const login = async (email: string) => {
+  const res = await fetch(`${API_URL}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password: PASSWORD }),
+  });
+  assert.equal(res.status, 200);
+  return (res.headers.get("set-cookie") ?? "").split(";")[0];
+};
+
+const ids: Record<string, string> = {};
+
+before(async () => {
+  await mongoose.connect(DBURL, { dbName: "studio" });
+  await cleanup();
+  const passwordHash = await bcrypt.hash(PASSWORD, 10);
+  const base = { name: "API test", phone: "+70000000000", passwordHash, isVerified: true, createdAt: new Date(), updatedAt: new Date() };
+  await users().insertMany([
+    { ...base, email: ADMIN_EMAIL, role: "admin" },
+    { ...base, email: USER_EMAIL, role: "user" },
+  ]);
+  adminCookie = await login(ADMIN_EMAIL);
+  userCookie = await login(USER_EMAIL);
+
+  // Moscow is UTC+3: 2020-03-14T23:30+03:00 is still the 14th, 2020-03-15T00:30+03:00 is the 15th.
+  ids.feb = await insert("2020-02-28T12:00:00+03:00", { owner_name: `${PREFIX} Февраль`, total_price: 500, discounted_price: 500 });
+  ids.prevDay = await insert("2020-03-14T23:30:00+03:00", { owner_name: `${PREFIX} Вчера`, total_price: 3000, discounted_price: 3000 });
+  ids.dayStart = await insert("2020-03-15T00:30:00+03:00", {
+    owner_name: `${PREFIX} Пётр`,
+    owner_phone: "79161234567",
+    total_price: 4000,
+    discounted_price: 3600,
+    promocode: { name: "SPRING10" },
+    order_details: [item({ printPrice: 600, prints: [{ file: "https://x/a.png", name: "a.png", size: "A4", format: "png", price: 300 }] }), item()],
+  });
+  ids.dayEnd = await insert("2020-03-15T23:30:00+03:00", {
+    owner_name: `${PREFIX} Анна`,
+    total_price: 2000,
+    discounted_price: 1000,
+    isShipping: true,
+    promocode: { name: "SPRING10" },
+  });
+  ids.test = await insert("2020-03-15T12:00:00+03:00", { owner_name: `${PREFIX} Тест`, total_price: 9999, discounted_price: 9999, isTest: true });
+  ids.noDiscount = await insert("2020-03-15T13:00:00+03:00", {
+    owner_name: `${PREFIX} Без скидки`,
+    total_price: 700,
+    discounted_price: null,
+    promocode: { name: "FREESHIP" },
+  });
+});
+
+after(async () => {
+  await cleanup();
+  await mongoose.disconnect();
+});
+
+describe("access", () => {
+  const routes: Array<[string, string, unknown?]> = [
+    ["GET", "/api/orders/admin"],
+    ["GET", "/api/orders/admin/summary"],
+    ["GET", "/api/orders/admin/000000000000000000000000"],
+    ["PATCH", "/api/orders/admin/000000000000000000000000", { isTest: true }],
+  ];
+
+  test("refuse requests without a session with 401", async () => {
+    for (const [method, path, body] of routes) {
+      assert.equal((await call(method, path, body, "")).status, 401, `${method} ${path}`);
+    }
+  });
+
+  test("refuse a non-admin user with 403", async () => {
+    for (const [method, path, body] of routes) {
+      assert.equal((await call(method, path, body, userCookie)).status, 403, `${method} ${path}`);
+    }
+  });
+});
+
+describe("list", () => {
+  test("shows newest first with short fields", async () => {
+    const res = await call("GET", `/api/orders/admin?search=${PREFIX}&limit=10`);
+    assert.equal(res.status, 200);
+    assert.equal(res.json.total, 6);
+    assert.equal(res.json.page, 1);
+    assert.equal(res.json.pages, 1);
+    assert.deepEqual(
+      res.json.data.map((o: { owner_name: string }) => o.owner_name),
+      [`${PREFIX} Анна`, `${PREFIX} Без скидки`, `${PREFIX} Тест`, `${PREFIX} Пётр`, `${PREFIX} Вчера`, `${PREFIX} Февраль`]
+    );
+    const peter = res.json.data.find((o: { _id: string }) => o._id === ids.dayStart);
+    assert.deepEqual(peter, {
+      _id: ids.dayStart,
+      shortId: ids.dayStart.slice(-6).toUpperCase(),
+      createdAt: "2020-03-14T21:30:00.000Z",
+      owner_name: `${PREFIX} Пётр`,
+      owner_phone: "79161234567",
+      total_price: 4000,
+      discounted_price: 3600,
+      promocode: "SPRING10",
+      isShipping: false,
+      itemsCount: 2,
+      hasPrint: true,
+      isTest: false,
+    });
+    const anna = res.json.data.find((o: { _id: string }) => o._id === ids.dayEnd);
+    assert.equal(anna.hasPrint, false);
+    assert.equal(anna.isShipping, true);
+    const test = res.json.data.find((o: { _id: string }) => o._id === ids.test);
+    assert.equal(test.isTest, true);
+  });
+
+  test("pages the list", async () => {
+    const first = await call("GET", `/api/orders/admin?search=${PREFIX}&limit=4&page=1`);
+    const second = await call("GET", `/api/orders/admin?search=${PREFIX}&limit=4&page=2`);
+    assert.equal(first.json.data.length, 4);
+    assert.equal(second.json.data.length, 2);
+    assert.equal(first.json.pages, 2);
+    assert.equal(second.json.page, 2);
+    assert.equal(second.json.data[1].owner_name, `${PREFIX} Февраль`);
+  });
+
+  test("searches by phone in any format, by name and by order number", async () => {
+    const byPhone = await call("GET", "/api/orders/admin?search=%2B7%20(916)%20123-45-67");
+    assert.deepEqual(byPhone.json.data.map((o: { _id: string }) => o._id), [ids.dayStart]);
+    const byName = await call("GET", `/api/orders/admin?search=${encodeURIComponent(`${PREFIX} анна`)}`);
+    assert.deepEqual(byName.json.data.map((o: { _id: string }) => o._id), [ids.dayEnd]);
+    const byShortId = await call("GET", `/api/orders/admin?search=${ids.dayEnd.slice(-6).toLowerCase()}`);
+    assert.deepEqual(byShortId.json.data.map((o: { _id: string }) => o._id), [ids.dayEnd]);
+    const nothing = await call("GET", "/api/orders/admin?search=zzzнетттакого");
+    assert.deepEqual(nothing.json.data, []);
+    assert.equal(nothing.json.total, 0);
+  });
+
+  test("does not treat the search as a pattern", async () => {
+    const res = await call("GET", "/api/orders/admin?search=.*");
+    assert.equal(res.status, 200);
+    assert.equal(res.json.total, 0);
+  });
+
+  test("filters by Moscow dates and can hide test orders", async () => {
+    const day = await call("GET", `/api/orders/admin?search=${PREFIX}&from=2020-03-15&to=2020-03-15`);
+    assert.deepEqual(
+      day.json.data.map((o: { _id: string }) => o._id),
+      [ids.dayEnd, ids.noDiscount, ids.test, ids.dayStart]
+    );
+    const visible = await call("GET", `/api/orders/admin?search=${PREFIX}&from=2020-03-15&to=2020-03-15&hideTest=1`);
+    assert.deepEqual(
+      visible.json.data.map((o: { _id: string }) => o._id),
+      [ids.dayEnd, ids.noDiscount, ids.dayStart]
+    );
+    const bad = await call("GET", "/api/orders/admin?from=15.03.2020");
+    assert.equal(bad.status, 400);
+  });
+});
+
+describe("card", () => {
+  test("returns the full order", async () => {
+    const res = await call("GET", `/api/orders/admin/${ids.dayStart}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.json.data._id, ids.dayStart);
+    assert.equal(res.json.data.owner_email, "ivan@example.com");
+    assert.equal(res.json.data.createdAt, "2020-03-14T21:30:00.000Z");
+    assert.equal(res.json.data.order_details[0].prints[0].file, "https://x/a.png");
+    assert.equal(res.json.data.isTest, false);
+  });
+
+  test("answers 404 for an unknown order and 400 for a malformed id", async () => {
+    assert.equal((await call("GET", "/api/orders/admin/000000000000000000000000")).status, 404);
+    assert.equal((await call("GET", "/api/orders/admin/not-an-id")).status, 400);
+  });
+});
+
+describe("test flag", () => {
+  test("marks and unmarks an order", async () => {
+    const marked = await call("PATCH", `/api/orders/admin/${ids.dayEnd}`, { isTest: true });
+    assert.equal(marked.status, 200);
+    assert.equal(marked.json.data.isTest, true);
+    assert.equal((await call("GET", `/api/orders/admin/${ids.dayEnd}`)).json.data.isTest, true);
+    const unmarked = await call("PATCH", `/api/orders/admin/${ids.dayEnd}`, { isTest: false });
+    assert.equal(unmarked.json.data.isTest, false);
+  });
+
+  test("changes nothing but the flag", async () => {
+    const res = await call("PATCH", `/api/orders/admin/${ids.dayEnd}`, { isTest: false, total_price: 1, owner_name: "x" });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.data.total_price, 2000);
+    assert.equal(res.json.data.owner_name, `${PREFIX} Анна`);
+  });
+
+  test("refuses a flag that is not a boolean, and unknown orders", async () => {
+    assert.equal((await call("PATCH", `/api/orders/admin/${ids.dayEnd}`, { isTest: "yes" })).status, 400);
+    assert.equal((await call("PATCH", `/api/orders/admin/${ids.dayEnd}`, {})).status, 400);
+    assert.equal((await call("PATCH", "/api/orders/admin/000000000000000000000000", { isTest: true })).status, 404);
+  });
+});
+
+describe("summary", () => {
+  // The summary is asked "as of" the evening of 2020-03-15 Moscow time.
+  const AT = "2020-03-15T20:00:00%2B03:00";
+
+  test("counts today and the month by Moscow time, skipping test orders", async () => {
+    const res = await call("GET", `/api/orders/admin/summary?at=${AT}`);
+    assert.equal(res.status, 200);
+    // today: Пётр 3600, Анна 1000, Без скидки 700 (no discounted price: the total is used)
+    assert.deepEqual(res.json.today, {
+      count: 3,
+      sum: 5300,
+      promocodes: [{ name: "SPRING10", count: 2 }, { name: "FREESHIP", count: 1 }],
+    });
+    // the month adds the 14th (3000); February and the test order stay out
+    assert.deepEqual(res.json.month, {
+      count: 4,
+      sum: 8300,
+      promocodes: [{ name: "SPRING10", count: 2 }, { name: "FREESHIP", count: 1 }],
+    });
+  });
+
+  test("the flag moves an order out of and back into the totals", async () => {
+    await call("PATCH", `/api/orders/admin/${ids.dayEnd}`, { isTest: true });
+    const without = await call("GET", `/api/orders/admin/summary?at=${AT}`);
+    assert.equal(without.json.today.count, 2);
+    assert.equal(without.json.today.sum, 4300);
+    await call("PATCH", `/api/orders/admin/${ids.dayEnd}`, { isTest: false });
+    const back = await call("GET", `/api/orders/admin/summary?at=${AT}`);
+    assert.equal(back.json.today.count, 3);
+  });
+
+  test("answers for now without a date, and refuses a malformed one", async () => {
+    const res = await call("GET", "/api/orders/admin/summary");
+    assert.equal(res.status, 200);
+    assert.equal(typeof res.json.today.count, "number");
+    assert.ok(Array.isArray(res.json.month.promocodes));
+    assert.equal((await call("GET", "/api/orders/admin/summary?at=bad")).status, 400);
+  });
+});
