@@ -43,13 +43,15 @@ jobs:
           docker push "${IMAGE}:${{ steps.meta.outputs.sha_tag }}"
 
       - name: Prepare deploy bundle
+        # Passwords and keys come from Secrets: the log prints this block, and only secrets are masked there.
         env:
           PORT: "8000"
           NODE_ENV: production
           DBURL: ${{ vars.DBURL }}
-          JWT_SECRET: ${{ vars.JWT_SECRET }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
           JWT_EXPIRES_IN: ${{ vars.JWT_EXPIRES_IN }}
           FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+          CORS_ORIGINS: ${{ secrets.CORS_ORIGINS }}
           COOKIE_DOMAIN: ${{ vars.COOKIE_DOMAIN }}
           COOKIE_CROSS_SITE: ${{ vars.COOKIE_CROSS_SITE }}
           PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
@@ -57,20 +59,20 @@ jobs:
           OTP_MAX_ATTEMPTS: ${{ vars.OTP_MAX_ATTEMPTS }}
           OTP_RESEND_COOLDOWN_SECONDS: ${{ vars.OTP_RESEND_COOLDOWN_SECONDS }}
           MAIL_LOGIN: ${{ vars.MAIL_LOGIN }}
-          MAIL_PASS: ${{ vars.MAIL_PASS }}
-          STOCK_TOKEN: ${{ vars.STOCK_TOKEN }}
-          PAYMENT_AUTH: ${{ vars.PAYMENT_AUTH }}
+          MAIL_PASS: ${{ secrets.MAIL_PASS }}
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          PAYMENT_AUTH: ${{ secrets.PAYMENT_AUTH }}
           CDEK_AUTH_URL: ${{ vars.CDEK_AUTH_URL }}
-          CDEK_CLIENT_ID: ${{ vars.CDEK_CLIENT_ID }}
-          CDEK_CLIENT_SECRET: ${{ vars.CDEK_CLIENT_SECRET }}
+          CDEK_CLIENT_ID: ${{ secrets.CDEK_CLIENT_ID }}
+          CDEK_CLIENT_SECRET: ${{ secrets.CDEK_CLIENT_SECRET }}
           CDEK_CREATE_ORDER: ${{ vars.CDEK_CREATE_ORDER }}
           CDEK_CALCULATE_DELIVERY: ${{ vars.CDEK_CALCULATE_DELIVERY }}
           CDEK_DELIVERY_POINTS_URL: ${{ vars.CDEK_DELIVERY_POINTS_URL }}
           CDEK_CITIES_URL: ${{ vars.CDEK_CITIES_URL }}
           YANDEX_CATALOG_ID: ${{ vars.YANDEX_CATALOG_ID }}
           YANDEX_ART: ${{ vars.YANDEX_ART }}
-          YANDEX_S3_ACCESS_KEY_ID: ${{ vars.YANDEX_S3_ACCESS_KEY_ID }}
-          YANDEX_S3_SECRET_ACCESS_KEY: ${{ vars.YANDEX_S3_SECRET_ACCESS_KEY }}
+          YANDEX_S3_ACCESS_KEY_ID: ${{ secrets.YANDEX_S3_ACCESS_KEY_ID }}
+          YANDEX_S3_SECRET_ACCESS_KEY: ${{ secrets.YANDEX_S3_SECRET_ACCESS_KEY }}
           YANDEX_S3_BUCKET: ${{ vars.YANDEX_S3_BUCKET }}
           YANDEX_S3_ENDPOINT: ${{ vars.YANDEX_S3_ENDPOINT }}
           YANDEX_S3_REGION: ${{ vars.YANDEX_S3_REGION }}
@@ -94,6 +96,7 @@ jobs:
             echo "JWT_SECRET=${JWT_SECRET}"
             echo "JWT_EXPIRES_IN=${JWT_EXPIRES_IN:-7d}"
             echo "FRONTEND_URL=${FRONTEND_URL}"
+            echo "CORS_ORIGINS=${CORS_ORIGINS}"
             echo "COOKIE_DOMAIN=${COOKIE_DOMAIN}"
             echo "COOKIE_CROSS_SITE=${COOKIE_CROSS_SITE:-false}"
             echo "PUBLIC_API_URL=${PUBLIC_API_URL}"

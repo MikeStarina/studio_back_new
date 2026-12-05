@@ -30,15 +30,10 @@ const requestIsHttps = (req?: Request): boolean => {
 };
 
 const buildCookieOptions = (req?: Request): CookieOptions => {
-  // HTTPS API (prod) always needs None+Secure for credentialed cross-origin
-  // calls from localhost or studio.pnhd.ru — even if NODE_ENV/FRONTEND_URL
-  // were left as development defaults.
-  const crossSite = USE_CROSS_SITE_COOKIES || requestIsHttps(req);
-
   const options: CookieOptions = {
     httpOnly: true,
-    secure: crossSite,
-    sameSite: crossSite ? "none" : "lax",
+    secure: USE_CROSS_SITE_COOKIES || requestIsHttps(req),
+    sameSite: USE_CROSS_SITE_COOKIES ? "none" : "lax",
     path: "/",
   };
   if (COOKIE_DOMAIN) {

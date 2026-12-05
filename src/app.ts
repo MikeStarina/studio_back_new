@@ -28,7 +28,7 @@ import { getCdekToken } from "./utils/cdek-token";
 import { getYandexArtToken } from "./utils/yandex-art-token";
 import bodyParser from "body-parser";
 import dealaddrouter from './routes/deal-add-hook';
-import { FRONTEND_URL } from "./config";
+import { CORS_ORIGINS, FRONTEND_URL } from "./config";
 
 dotenv.config();
 
@@ -40,8 +40,10 @@ const requireEnv = (key: string): string => {
   return value;
 };
 
-const corsOptions = {
-  origin: true,
+// Only listed origins get CORS headers; a function (not a list) also leaves foreign preflights unanswered.
+const corsOptions: cors.CorsOptions = {
+  origin: (origin, callback) =>
+    callback(null, origin !== undefined && CORS_ORIGINS.includes(origin)),
   credentials: true,
   optionsSuccessStatus: 200,
 };
