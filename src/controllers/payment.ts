@@ -5,17 +5,32 @@ import product from "../models/product";
 import { sendMail } from "../utils/mailer";
 import ServerError from "../utils/server-error-class";
 import { editResiduals } from "../utils/edit-resuduals";
+import { fetchPayment } from "../utils/payment";
 
 export const getPaymentConfirmation = async (req: Request, res: Response, next: NextFunction) => {
 
 
 
-  const { object } = req.body;
-  const id = object.metadata.id;
-
+  const paymentId = req.body?.object?.id;
+  if (typeof paymentId !== "string" || !paymentId) {
+    return next(ServerError.error400());
+  }
 
   try {
-    const currentOrder = await order.findOne({ _id: id });
+    // Anyone can send a notice: the provider is asked whether this payment exists and has succeeded.
+    const payment = await fetchPayment(paymentId);
+    if (payment?.status !== "succeeded" || !payment.metadata?.id) {
+      return next(ServerError.error400("Платёж не подтверждён"));
+    }
+
+    const currentOrder = await order.findOne({ _id: payment.metadata.id });
+    if (!currentOrder) {
+      return next(ServerError.error404("Заказ не найден"));
+    }
+    // The provider repeats notices: a paid order is not announced twice.
+    if (currentOrder.isPayed) {
+      return res.status(200).send({ message: 'ok' });
+    }
 
     currentOrder!.isPayed = true;
     currentOrder!.order_status = 'pending';
@@ -84,12 +99,9 @@ export const getPaymentConfirmation = async (req: Request, res: Response, next: 
     const orderDetails = currentOrder?.order_details
     await currentOrder!.save();
     //await editResiduals(orderDetails);
+    return res.status(200).send({ message: 'ok' });
   }
   catch {
-    next(ServerError.error500())
-
+    return next(ServerError.error500())
   }
-
-
-  res.status(200).send({ message: 'ok' });
 }

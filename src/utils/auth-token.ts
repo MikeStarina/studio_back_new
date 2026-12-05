@@ -12,6 +12,8 @@ import { TUserRole } from "../models/user";
 export interface ITokenPayload {
   id: string;
   role: TUserRole;
+  /** The user's tokenVersion when the token was signed; absent in tokens issued before it existed. */
+  v?: number;
 }
 
 export const signToken = (payload: ITokenPayload): string => {

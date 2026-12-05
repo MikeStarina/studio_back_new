@@ -84,6 +84,12 @@ export const USE_CROSS_SITE_COOKIES =
 
 export const AUTH_COOKIE_NAME = "token";
 
+/** One uploaded file is at most 20 MB; a larger one is refused with 413 before it is read into memory in full. */
+export const UPLOAD_OPTIONS = {
+  limits: { fileSize: 20 * 1024 * 1024 },
+  abortOnLimit: true,
+};
+
 export const OTP_TTL_MINUTES = parseInt(getEnv("OTP_TTL_MINUTES", "10"), 10);
 export const OTP_MAX_ATTEMPTS = parseInt(getEnv("OTP_MAX_ATTEMPTS", "5"), 10);
 export const OTP_RESEND_COOLDOWN_SECONDS = parseInt(

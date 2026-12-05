@@ -28,7 +28,7 @@ import { getCdekToken } from "./utils/cdek-token";
 import { getYandexArtToken } from "./utils/yandex-art-token";
 import bodyParser from "body-parser";
 import dealaddrouter from './routes/deal-add-hook';
-import { CORS_ORIGINS, FRONTEND_URL } from "./config";
+import { CORS_ORIGINS, FRONTEND_URL, UPLOAD_OPTIONS } from "./config";
 
 dotenv.config();
 
@@ -52,10 +52,6 @@ export const PORT = parseInt(process.env.PORT || "8000", 10);
 export const DBURL = requireEnv("DBURL");
 export const STOCK_TOKEN = requireEnv("STOCK_TOKEN");
 export const YANDEX_CATALOG_ID = process.env.YANDEX_CATALOG_ID || "";
-
-//console.log(DBURL);
-//!Ghjlerwbz1
-//mikeTheAdmin
 
 const app = express();
 // Behind nginx/ Cloudflare so req.secure / protocol reflect the public HTTPS URL.
@@ -100,7 +96,7 @@ app.use("/api/payments", paymentRouter);
 app.use("/api/leads", leadRouter);
 app.use("/api/promocodes", promocodeRouter);
 app.use("/api/friends", friendsRouter);
-app.use(fileUpload());
+app.use(fileUpload(UPLOAD_OPTIONS));
 app.use("/api/banners", bannersRouter);
 app.use("/api/categories", categoriesRouter);
 app.use("/api/tags", tagsRouter);

@@ -10,6 +10,7 @@ import {
   deleteProductPhoto,
 } from "../controllers/products";
 import { authMiddleware, requireRole } from "../middlewares/auth";
+import { UPLOAD_OPTIONS } from "../config";
 
 const router = Router();
 
@@ -21,7 +22,7 @@ router.get("/:id", ...adminOnly, getProductById);
 router.patch("/:id", ...adminOnly, updateProduct);
 router.delete("/:id", ...adminOnly, deleteProduct);
 // This router is mounted before the global fileUpload middleware in app.ts.
-router.post("/:id/photos", ...adminOnly, fileUpload(), uploadProductPhoto);
+router.post("/:id/photos", ...adminOnly, fileUpload(UPLOAD_OPTIONS), uploadProductPhoto);
 router.delete("/:id/photos", ...adminOnly, deleteProductPhoto);
 
 export default router;

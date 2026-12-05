@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import otpModel, { TOtpPurpose } from "../models/otp";
 import {
   OTP_TTL_MINUTES,
@@ -7,8 +8,8 @@ import {
 } from "../config";
 
 export const generateOtpCode = (): string => {
-  // 6-digit numeric code, zero-padded.
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  // 6-digit numeric code, zero-padded, from the cryptographic generator.
+  return crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
 };
 
 /**

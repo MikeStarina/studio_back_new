@@ -151,7 +151,7 @@ export const login = async (
       );
     }
 
-    const token = signToken({ id: user.id, role: user.role });
+    const token = signToken({ id: user.id, role: user.role, v: user.tokenVersion ?? 0 });
     setAuthCookie(res, token);
     return res.send({ user: user.toJSON() });
   } catch (err) {
@@ -190,7 +190,12 @@ export const forgotPassword = async (
   try {
     const user = await userModel.findOne({ email: normalizedEmail });
     // Always respond success to avoid account enumeration.
-    if (user && user.isVerified) {
+    // Inside the resend pause the current code stays: a new one would reset its attempt counter.
+    if (
+      user &&
+      user.isVerified &&
+      (await getResendCooldown(normalizedEmail, "reset")) === 0
+    ) {
       await sendOtpEmail(normalizedEmail, "reset");
     }
     return res.send({
@@ -220,6 +225,7 @@ export const resetPassword = async (
     }
 
     user.passwordHash = await hashPassword(newPassword);
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     await user.save();
 
     return res.send({
@@ -265,7 +271,10 @@ export const changePassword = async (
     }
 
     user.passwordHash = await hashPassword(newPassword);
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     await user.save();
+    // Other devices are logged out; this one gets a fresh session.
+    setAuthCookie(res, signToken({ id: user.id, role: user.role, v: user.tokenVersion }));
     return res.send({ message: "Пароль успешно изменён" });
   } catch (err) {
     return next(ServerError.error500());
