@@ -8,6 +8,7 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
+import { randomBytes } from "node:crypto";
 
 const API_URL = process.env.API_URL ?? "";
 const DBURL = process.env.DBURL ?? "";
@@ -37,7 +38,11 @@ const orders = () => mongoose.connection.db!.collection("orders");
 const users = () => mongoose.connection.db!.collection("users");
 
 // The order date is the creation time of its _id (the stored createdAt is not reliable).
-const orderId = (iso: string) => mongoose.Types.ObjectId.createFromTime(Date.parse(iso) / 1000);
+// The rest of the id is random: createFromTime alone leaves zeros, so every test order would share one short number.
+const orderId = (iso: string) =>
+  new mongoose.Types.ObjectId(
+    Math.floor(Date.parse(iso) / 1000).toString(16).padStart(8, "0") + randomBytes(8).toString("hex")
+  );
 
 const item = (extra: Record<string, unknown> = {}) => ({
   name: "Футболка",
