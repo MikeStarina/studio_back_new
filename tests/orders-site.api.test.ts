@@ -8,6 +8,8 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { anonymizeExpired } from "../src/controllers/orders-retention";
@@ -394,5 +396,42 @@ describe("forget the customer", () => {
     assert.equal((await call("POST", `/api/orders/admin/${id}/forget`, undefined, asAdmin)).status, 200);
     assert.equal((await call("POST", "/api/orders/admin/000000000000000000000000/forget", undefined, asAdmin)).status, 404);
     assert.equal((await call("POST", "/api/orders/admin/nope/forget", undefined, asAdmin)).status, 400);
+  });
+});
+
+// The API under test writes its logs to the folder it runs from: the repository root on a local run.
+describe("logs", () => {
+  const LOG_DIR = process.env.LOG_DIR ?? process.cwd();
+  const lines = async (file: string) =>
+    (await readFile(path.join(LOG_DIR, file), "utf8").catch(() => "")).split("\n").filter(Boolean);
+  const waitForLine = async (file: string, marker: string) => {
+    for (let i = 0; i < 30; i++) {
+      const found = (await lines(file)).filter((line) => line.includes(marker)).pop();
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return "";
+  };
+
+  test("an error on the ingest route does not write the token to the error log", async () => {
+    const marker = `logtest-${Date.now()}`;
+    const res = await call("POST", `/api/orders/site?m=${marker}`, { number: "12" }, { Authorization: `Bearer ${INGEST_TOKEN}` });
+    assert.equal(res.status, 400);
+    const line = await waitForLine("error.log", marker);
+    assert.ok(line, "the error is logged");
+    assert.ok(!line.includes(INGEST_TOKEN), "no token in the log");
+    assert.equal(JSON.parse(line).meta.req.headers.authorization, undefined);
+  });
+
+  test("erasing a customer's data leaves a record with the admin's id; a search leaves none", async () => {
+    const id = (await orders().findOne({ order_number: NUMBER }))!._id.toHexString();
+    const adminId = (await users().findOne({ email: ADMIN_EMAIL }))!._id.toHexString();
+    const marker = `logtest-${Date.now()}`;
+    await call("GET", `/api/orders/admin?search=${marker}`, undefined, asAdmin);
+    assert.equal((await call("POST", `/api/orders/admin/${id}/forget?m=${marker}`, undefined, asAdmin)).status, 200);
+    const line = await waitForLine("request.log", `${id}/forget?m=${marker}`);
+    assert.ok(line, "the action is logged");
+    assert.equal(JSON.parse(line).meta.userId, adminId);
+    assert.ok(!(await lines("request.log")).some((l) => l.includes(`search=${marker}`)), "the search is not logged");
   });
 });
