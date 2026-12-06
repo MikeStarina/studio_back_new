@@ -4,6 +4,7 @@ import lead from "../models/lead";
 import { sendMail } from "../utils/mailer";
 import { getCdekToken } from "../utils/cdek-token";
 import fetch from "node-fetch";
+import { bitrixFetch } from "../utils/bitrix";
 
 export const createLead = async (
   req: Request,
@@ -16,11 +17,11 @@ export const createLead = async (
   try {
     const newLead = new lead({ name, phone, roistat });
     const payload = `Имя: ${name}, Телефон: ${phone}`; 
-    const addContactResponse = await fetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/crm.contact.add.json?FIELDS[NAME]=${name}&FIELDS[PHONE][0][VALUE]=${phone}`);
+    const addContactResponse = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/crm.contact.add.json?FIELDS[NAME]=${name}&FIELDS[PHONE][0][VALUE]=${phone}`);
     const addContactsResponseJson = await addContactResponse.json();
 
     const bitrixCreateLeadQuery = `/crm.deal.add.json?FIELDS[TITLE]=Заявка на звонок&FIELDS[NAME]=${name}&FIELDS[CONTACT_ID]=${addContactsResponseJson.result}&FIELDS[COMMENTS]=${phone}&FIELDS[UF_CRM_1721128589]=${roistat}&FIELDS[CATEGORY_ID]=52&FIELDS[ASSIGNED_BY_ID]=${randomManagerId}`;
-    const b24res = await fetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/${bitrixCreateLeadQuery}`)
+    const b24res = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/${bitrixCreateLeadQuery}`)
     const response = await b24res.json()
     console.log('response from Bitrix24 (lead creation):', response);
     //UF_CRM_1721128589
@@ -33,13 +34,14 @@ export const createLead = async (
     //   new Date().getMinutes()
     // );
 
+    await newLead.save();
+    // The lead is saved: a mail failure must not fail the answer or crash the process.
     sendMail({
       to: "studio@pnhd.ru",
       subject: "Новая заявка на звонок",
       payload,
       html:'',
-    });
-    newLead.save();
+    }).catch((error) => console.error('lead mail to staff failed:', error));
     return res.send({ message: "Заявка отправлена" });
   } catch {
     next(ServerError.error500());
