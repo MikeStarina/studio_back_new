@@ -54,9 +54,14 @@ const parseDay = (value: string) => {
 };
 
 // Phones are stored as typed, so digits may be separated by anything.
+// A full Russian number is typed with 7 or 8 at will, in the search and in the order alike.
+// A search with letters is a name or an order number, not a phone.
 const phonePattern = (search: string) => {
-  const digits = search.replace(/\D/g, "").replace(/^8(?=\d{10}$)/, "7");
-  return digits.length >= 3 ? digits.split("").join("\\D*") : null;
+  if (/\p{L}/u.test(search)) return null;
+  const digits = search.replace(/\D/g, "");
+  if (digits.length < 3) return null;
+  const rest = /^[78]\d{10}$/.test(digits) ? digits.slice(1) : digits;
+  return (rest === digits ? "" : "[78]\\D*") + rest.split("").join("\\D*");
 };
 
 const searchFilter = (search: string): FilterQuery<IOrder> => {
@@ -129,7 +134,7 @@ const toListItem = (o: ListedOrder) => ({
   source: o.source ?? "cart",
   anonymized: Boolean(o.anonymizedAt),
   createdAt: orderDate(o._id).toISOString(),
-  owner_name: o.owner_name,
+  owner_name: o.owner_name ?? "",
   owner_phone: o.owner_phone,
   total_price: o.total_price,
   discounted_price: o.discounted_price,
@@ -159,6 +164,14 @@ const LIST_FIELDS = {
   "order_details.lsleeve_print": 1,
   "order_details.rsleeve_print": 1,
 };
+
+// The name of an erased order is removed from the database; the admin panel still gets a string.
+const toCard = <T extends { _id: unknown; isTest?: boolean; owner_name?: string }>(doc: T) => ({
+  ...doc,
+  owner_name: doc.owner_name ?? "",
+  isTest: Boolean(doc.isTest),
+  createdAt: orderDate(doc._id as mongoose.Types.ObjectId),
+});
 
 const toAdminError = (err: unknown) => (err instanceof ServerError ? err : ServerError.error500());
 
@@ -195,9 +208,7 @@ export const getOrderById = async (req: Request, res: Response, next: NextFuncti
     assertOrderId(req.params.id);
     const doc = await Order.findById(req.params.id).lean();
     if (!doc) throw ServerError.error404("Заявка не найдена");
-    return res.status(200).send({
-      data: { ...doc, isTest: Boolean(doc.isTest), createdAt: orderDate(doc._id as mongoose.Types.ObjectId) },
-    });
+    return res.status(200).send({ data: toCard(doc) });
   } catch (err) {
     return next(toAdminError(err));
   }
@@ -216,9 +227,7 @@ export const updateOrderFlag = async (req: Request, res: Response, next: NextFun
       { new: true }
     ).lean();
     if (!doc) throw ServerError.error404("Заявка не найдена");
-    return res.status(200).send({
-      data: { ...doc, isTest: Boolean(doc.isTest), createdAt: orderDate(doc._id as mongoose.Types.ObjectId) },
-    });
+    return res.status(200).send({ data: toCard(doc) });
   } catch (err) {
     return next(toAdminError(err));
   }
@@ -280,9 +289,7 @@ export const forgetCustomer = async (req: Request, res: Response, next: NextFunc
     assertOrderId(req.params.id);
     const doc = (await anonymizeOrder(req.params.id)) ?? (await Order.findById(req.params.id).lean());
     if (!doc) throw ServerError.error404("Заявка не найдена");
-    return res.status(200).send({
-      data: { ...doc, isTest: Boolean(doc.isTest), createdAt: orderDate(doc._id as mongoose.Types.ObjectId) },
-    });
+    return res.status(200).send({ data: toCard(doc) });
   } catch (err) {
     return next(toAdminError(err));
   }

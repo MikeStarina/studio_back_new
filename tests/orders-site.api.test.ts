@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { anonymizeExpired } from "../src/controllers/orders-retention";
+import Order from "../src/models/order";
 import { requireIngestToken } from "../src/middlewares/ingest-token";
 
 const API_URL = process.env.API_URL ?? "";
@@ -97,6 +98,8 @@ const idAt = (iso: string) =>
 const cleanup = async () => {
   await orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
   await orders().deleteMany({ order_number: { $in: [NUMBER, OLD_NUMBER, CART_NUMBER] } });
+  // Erased orders lose the name the first line looks for.
+  await orders().deleteMany({ "promocode.name": "OLDPROMO" });
   await users().deleteMany({ email: { $in: [ADMIN_EMAIL, USER_EMAIL] } });
 };
 
@@ -298,17 +301,29 @@ describe("retention", () => {
         isShipping: true,
         promocode: { name: "" },
         order_details: [{ name: "Футболка", print: true }],
+        print_files: [
+          { name: "Иванов_Пётр_лого.png", title: "Иванов_Пётр_лого.png", kind: "client" },
+          { name: "front.png", title: "Файл печати", kind: "print_png", side: "front" },
+        ],
       },
     ]);
     const summaryAt = "2019-05-20T12:00:00%2B03:00";
     const before = (await call("GET", `/api/orders/admin/summary?at=${summaryAt}`, undefined, asAdmin)).json;
 
-    const result = await anonymizeExpired({ now: new Date("2019-08-01T00:00:00+03:00"), days: 30 });
-    assert.ok(result >= 2);
+    // Orders made before the retention start are history: the cleanup never touches them.
+    const now = new Date("2019-08-01T00:00:00+03:00");
+    const first = await anonymizeExpired({ now, days: 30, from: new Date("2019-05-11T00:00:00+03:00") });
+    assert.ok(first >= 1);
+    const history = await orders().findOne({ "promocode.name": "OLDPROMO" });
+    assert.equal(history!.owner_phone, "79995550102");
+    assert.equal(history!.anonymizedAt, undefined);
+    assert.ok((await orders().findOne({ order_number: OLD_NUMBER }))!.anonymizedAt instanceof Date);
+
+    await anonymizeExpired({ now, days: 30, from: new Date("2019-01-01T00:00:00+03:00") });
 
     const cart = await orders().findOne({ owner_phone: "" , total_price: 2000, "promocode.name": "OLDPROMO" });
     assert.ok(cart);
-    assert.equal(cart!.owner_name, "");
+    assert.equal(cart!.owner_name, undefined);
     assert.equal(cart!.owner_email, "");
     assert.equal(cart!.comment, "");
     assert.equal(cart!.shipping_city, undefined);
@@ -318,7 +333,12 @@ describe("retention", () => {
     assert.equal(cart!.order_details[0].name, "Худи");
 
     const print = await orders().findOne({ order_number: OLD_NUMBER });
-    assert.equal(print!.owner_name, "");
+    assert.equal(print!.owner_name, undefined);
+    // The customer's own file names can carry their name; the print file is named by the site.
+    assert.deepEqual(print!.print_files, [
+      { name: "", title: "Файл клиента", kind: "client" },
+      { name: "front.png", title: "Файл печати", kind: "print_png", side: "front" },
+    ]);
     assert.equal(print!.owner_telegram, "");
     assert.equal(print!.shipping_address, "");
     assert.ok(print!.anonymizedAt instanceof Date);
@@ -335,10 +355,9 @@ describe("retention", () => {
   });
 
   test("a repeated send does not bring the contacts back", async () => {
-    await orders().updateOne({ order_number: OLD_NUMBER }, { $set: { owner_name: "" } });
     const res = await ingest(siteOrder(OLD_NUMBER));
     assert.equal(res.status, 200);
-    assert.equal((await orders().findOne({ order_number: OLD_NUMBER }))!.owner_name, "");
+    assert.equal((await orders().findOne({ order_number: OLD_NUMBER }))!.owner_name, undefined);
   });
 });
 
@@ -366,6 +385,8 @@ describe("forget the customer", () => {
     const list = await call("GET", `/api/orders/admin?search=${NUMBER}`, undefined, asAdmin);
     assert.equal(list.json.data[0].anonymized, true);
     assert.equal(list.json.data[0].owner_name, "");
+    // The payment handler saves the order through the model: an erased order must still pass its validation.
+    assert.equal((await Order.findById(id))!.validateSync(), undefined);
   });
 
   test("a repeat is harmless, an unknown order is 404, a malformed id is 400", async () => {

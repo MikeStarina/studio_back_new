@@ -210,6 +210,21 @@ describe("list", () => {
     assert.equal(nothing.json.total, 0);
   });
 
+  test("finds a phone typed with 8 by 8 and by +7", async () => {
+    const id = await insert("2020-01-10T12:00:00+03:00", { owner_name: `${PREFIX} Восьмёрка`, owner_phone: "8 (916) 765-43-21" });
+    const byEight = await call("GET", "/api/orders/admin?search=89167654321");
+    const bySeven = await call("GET", "/api/orders/admin?search=%2B79167654321");
+    await orders().deleteOne({ owner_phone: "8 (916) 765-43-21" });
+    assert.deepEqual(byEight.json.data.map((o: { _id: string }) => o._id), [id]);
+    assert.deepEqual(bySeven.json.data.map((o: { _id: string }) => o._id), [id]);
+  });
+
+  test("an order number is not searched among phones", async () => {
+    // 79161234567 has 9161 in a row, but ST-9161 is a number, not a phone.
+    const res = await call("GET", "/api/orders/admin?search=ST-9161");
+    assert.deepEqual(res.json.data, []);
+  });
+
   test("does not treat the search as a pattern", async () => {
     const res = await call("GET", "/api/orders/admin?search=.*");
     assert.equal(res.status, 200);

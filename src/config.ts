@@ -100,3 +100,9 @@ export const OTP_RESEND_COOLDOWN_SECONDS = parseInt(
 /** Days an order keeps the customer's contacts; older orders are anonymized (name, phone, email, address, comment). */
 const retentionDays = parseInt(getEnv("ORDER_RETENTION_DAYS", "365"), 10);
 export const ORDER_RETENTION_DAYS = retentionDays > 0 ? retentionDays : 365;
+
+/** The term applies to orders made from this day on; earlier orders are history and are never erased by the term. */
+const retentionFrom = new Date(getEnv("ORDER_RETENTION_FROM", "2026-12-06T00:00:00+03:00"));
+export const ORDER_RETENTION_FROM = Number.isNaN(retentionFrom.getTime())
+  ? new Date("2026-12-06T00:00:00+03:00")
+  : retentionFrom;
