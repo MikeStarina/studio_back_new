@@ -1,0 +1,185 @@
+import { Request, Response, NextFunction } from "express";
+import { Joi } from "celebrate";
+import Order from "../models/order";
+import ServerError from "../utils/server-error-class";
+
+const text = Joi.string().trim().allow("").max(2000).default("");
+const count = Joi.number().min(0).required();
+
+const printSchema = Joi.object({
+  side: Joi.string().max(40).required(),
+  method: Joi.string().max(40).allow("").default(""),
+  format: Joi.string().max(40).allow("").default(""),
+  wCm: Joi.number().min(0).default(0),
+  hCm: Joi.number().min(0).default(0),
+});
+
+const lineSchema = Joi.object({
+  color: Joi.string().max(100).allow("").default(""),
+  qty: count,
+  perItem: Joi.number().min(0).default(0),
+  total: count,
+  sizes: Joi.array()
+    .items(Joi.array().ordered(Joi.string().max(40).required(), Joi.number().integer().min(0).required()))
+    .default([]),
+});
+
+const itemSchema = Joi.object({
+  garment: Joi.string().max(200).required(),
+  method: Joi.string().max(40).allow("").default(""),
+  qty: count,
+  total: count,
+  fullTotal: Joi.number().min(0),
+  lines: Joi.array().items(lineSchema).default([]),
+  prints: Joi.array().items(printSchema).default([]),
+});
+
+const fileSchema = Joi.object({
+  name: Joi.string().max(300).required(),
+  title: Joi.string().max(300).allow(""),
+  kind: Joi.string().max(40).allow(""),
+  side: Joi.string().max(40).allow(""),
+  item: Joi.number().integer().min(0),
+  type: Joi.string().max(100).allow(""),
+  sizeBytes: Joi.number().min(0),
+  widthPx: Joi.number().integer().min(1),
+  heightPx: Joi.number().integer().min(1),
+  widthCm: Joi.number().min(0),
+  heightCm: Joi.number().min(0),
+  dpi: Joi.number().min(0),
+});
+
+const siteOrderSchema = Joi.object({
+  number: Joi.string().pattern(/^ST-\d{4,}$/).required(),
+  contacts: Joi.object({
+    name: text,
+    phone: text,
+    email: text,
+    telegram: text,
+    comment: text,
+    delivery: Joi.string().valid("pickup", "delivery").required(),
+    city: text,
+    address: text,
+  }).required(),
+  promocode: Joi.object({
+    name: Joi.string().max(100).required(),
+    percent: Joi.number().min(0).max(100).required(),
+    fullTotal: count,
+  }).allow(null),
+  total: count,
+  items: Joi.array().items(itemSchema).min(1).max(50).required(),
+  files: Joi.array().items(fileSchema).max(200).default([]),
+  roistat: Joi.string().max(100).allow(""),
+});
+
+type SiteOrderBody = {
+  number: string;
+  contacts: { name: string; phone: string; email: string; telegram: string; comment: string; delivery: string; city: string; address: string };
+  promocode?: { name: string; percent: number; fullTotal: number } | null;
+  total: number;
+  items: Array<{
+    garment: string;
+    method: string;
+    qty: number;
+    total: number;
+    lines: Array<{ color: string; qty: number; perItem: number; total: number; sizes: Array<[string, number]> }>;
+    prints: Array<{ side: string; method: string; format: string; wCm: number; hCm: number }>;
+  }>;
+  files: Array<{
+    name: string;
+    title?: string;
+    kind?: string;
+    side?: string;
+    item?: number;
+    type?: string;
+    sizeBytes?: number;
+    widthPx?: number;
+    heightPx?: number;
+    widthCm?: number;
+    heightCm?: number;
+    dpi?: number;
+  }>;
+  roistat?: string;
+};
+
+const CM_PER_INCH = 2.54;
+
+// The site knows the print size per side of each item; a file's dpi follows from its pixels and that size.
+const withPrintSize = (file: SiteOrderBody["files"][number], items: SiteOrderBody["items"]) => {
+  const print = file.item === undefined ? undefined : items[file.item]?.prints.find((p) => p.side === file.side);
+  const widthCm = file.widthCm ?? (print?.wCm || undefined);
+  const heightCm = file.heightCm ?? (print?.hCm || undefined);
+  const dpi =
+    file.dpi ?? (file.widthPx && widthCm ? Math.round(file.widthPx / (widthCm / CM_PER_INCH)) : undefined);
+  return { ...file, widthCm, heightCm, dpi };
+};
+
+const sizeTotals = (lines: SiteOrderBody["items"][number]["lines"]) => {
+  const totals = new Map<string, number>();
+  for (const line of lines) {
+    for (const [name, qty] of line.sizes) totals.set(name, (totals.get(name) ?? 0) + qty);
+  }
+  return [...totals].map(([name, qty]) => ({ name, qty, userQty: qty }));
+};
+
+const toOrder = (body: SiteOrderBody) => {
+  const { contacts, promocode } = body;
+  const isShipping = contacts.delivery === "delivery";
+  return {
+    order_number: body.number,
+    order_key: body.number,
+    source: "constructor",
+    owner_name: contacts.name,
+    owner_phone: contacts.phone,
+    owner_email: contacts.email,
+    owner_telegram: contacts.telegram,
+    comment: contacts.comment,
+    total_price: promocode?.fullTotal ?? body.total,
+    discounted_price: body.total,
+    promocode: promocode
+      ? { name: promocode.name, mechanic: "discount", discount_ratio: 1 - promocode.percent / 100 }
+      : { name: "" },
+    isShipping,
+    shipping: isShipping ? "Доставка по РФ" : "Самовывоз из студии",
+    shipping_address: [contacts.city, contacts.address].filter(Boolean).join(", "),
+    roistat: body.roistat,
+    order_details: body.items.map((item) => ({
+      name: item.garment,
+      color: item.lines.map((line) => line.color).filter(Boolean).join(", "),
+      qtyAll: item.qty,
+      item_price: item.total,
+      print: true,
+      method: item.method,
+      lines: item.lines.map((line) => ({
+        color: line.color,
+        qty: line.qty,
+        perItem: line.perItem,
+        total: line.total,
+        sizes: line.sizes.map(([name, qty]) => ({ name, qty })),
+      })),
+      sides: item.prints,
+      qty: sizeTotals(item.lines),
+    })),
+    print_files: body.files.map((file) => withPrintSize(file, body.items)),
+  };
+};
+
+/**
+ * Print orders from the site server, stored without the files (they stay in the Bitrix deal).
+ * The same number sent again updates the order, so a retry never makes a duplicate.
+ */
+export const ingestSiteOrder = async (req: Request, res: Response, next: NextFunction) => {
+  const { value, error } = siteOrderSchema.validate(req.body, { stripUnknown: true, abortEarly: false });
+  if (error) return next(ServerError.error400("Некорректная заявка"));
+  const body = value as SiteOrderBody;
+  try {
+    // After the customer's data was erased a late retry must not bring it back.
+    if (await Order.exists({ order_number: body.number, anonymizedAt: { $ne: null } })) {
+      return res.status(200).send({ ok: true, number: body.number, created: false });
+    }
+    const result = await Order.updateOne({ order_number: body.number }, { $set: toOrder(body) }, { upsert: true });
+    return res.status(200).send({ ok: true, number: body.number, created: result.upsertedCount === 1 });
+  } catch {
+    return next(ServerError.error500());
+  }
+};

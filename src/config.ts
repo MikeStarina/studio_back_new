@@ -96,3 +96,7 @@ export const OTP_RESEND_COOLDOWN_SECONDS = parseInt(
   getEnv("OTP_RESEND_COOLDOWN_SECONDS", "60"),
   10
 );
+
+/** Days an order keeps the customer's contacts; older orders are anonymized (name, phone, email, address, comment). */
+const retentionDays = parseInt(getEnv("ORDER_RETENTION_DAYS", "365"), 10);
+export const ORDER_RETENTION_DAYS = retentionDays > 0 ? retentionDays : 365;

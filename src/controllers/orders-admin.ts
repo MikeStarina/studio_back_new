@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import mongoose, { FilterQuery } from "mongoose";
 import Order, { IOrder } from "../models/order";
 import ServerError from "../utils/server-error-class";
+import { anonymizeOrder } from "./orders-retention";
 
 const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,6 +66,7 @@ const searchFilter = (search: string): FilterQuery<IOrder> => {
     $or: [
       { owner_name: { $regex: text, $options: "i" } },
       { order_key: { $regex: text, $options: "i" } },
+      { order_number: { $regex: text, $options: "i" } },
       { $expr: { $regexMatch: { input: { $toString: "$_id" }, regex: text, options: "i" } } },
       ...(phone ? [{ owner_phone: { $regex: phone } }] : []),
     ],
@@ -88,7 +90,15 @@ const listFilter = (query: Request["query"]): FilterQuery<IOrder> => {
 
 type ListedOrder = Pick<
   IOrder,
-  "owner_name" | "owner_phone" | "total_price" | "discounted_price" | "isShipping" | "isTest"
+  | "owner_name"
+  | "owner_phone"
+  | "total_price"
+  | "discounted_price"
+  | "isShipping"
+  | "isTest"
+  | "source"
+  | "order_number"
+  | "anonymizedAt"
 > & {
   _id: mongoose.Types.ObjectId;
   promocode?: { name?: string };
@@ -114,7 +124,10 @@ const hasPrint = (details: ListedOrder["order_details"] = []) =>
 
 const toListItem = (o: ListedOrder) => ({
   _id: o._id.toHexString(),
-  shortId: o._id.toHexString().slice(-6).toUpperCase(),
+  // Site print orders are known by their ST number, catalog ones by the tail of the id.
+  shortId: o.order_number ?? o._id.toHexString().slice(-6).toUpperCase(),
+  source: o.source ?? "cart",
+  anonymized: Boolean(o.anonymizedAt),
   createdAt: orderDate(o._id).toISOString(),
   owner_name: o.owner_name,
   owner_phone: o.owner_phone,
@@ -134,6 +147,9 @@ const LIST_FIELDS = {
   discounted_price: 1,
   isShipping: 1,
   isTest: 1,
+  source: 1,
+  order_number: 1,
+  anonymizedAt: 1,
   "promocode.name": 1,
   "order_details.print": 1,
   "order_details.printPrice": 1,
@@ -253,6 +269,20 @@ export const getOrdersSummary = async (req: Request, res: Response, next: NextFu
       periodSummary(month.start, month.end),
     ]);
     return res.status(200).send({ today, month: monthSummary });
+  } catch (err) {
+    return next(toAdminError(err));
+  }
+};
+
+// Withdrawn consent: contacts are erased now, without waiting for the retention term.
+export const forgetCustomer = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    assertOrderId(req.params.id);
+    const doc = (await anonymizeOrder(req.params.id)) ?? (await Order.findById(req.params.id).lean());
+    if (!doc) throw ServerError.error404("Заявка не найдена");
+    return res.status(200).send({
+      data: { ...doc, isTest: Boolean(doc.isTest), createdAt: orderDate(doc._id as mongoose.Types.ObjectId) },
+    });
   } catch (err) {
     return next(toAdminError(err));
   }

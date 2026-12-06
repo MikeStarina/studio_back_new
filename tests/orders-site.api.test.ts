@@ -1,0 +1,366 @@
+/**
+ * HTTP tests for orders sent by the site server (print orders), data retention and "forget the customer".
+ * Never point them at production: they create and delete a user and orders.
+ * The API must run with ORDERS_INGEST_TOKEN=local-dev-ingest.
+ *
+ *   API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27117 npm run test:api
+ */
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import mongoose from "mongoose";
+import bcrypt from "bcryptjs";
+import { anonymizeExpired } from "../src/controllers/orders-retention";
+import { requireIngestToken } from "../src/middlewares/ingest-token";
+
+const API_URL = process.env.API_URL ?? "";
+const DBURL = process.env.DBURL ?? "";
+const INGEST_TOKEN = process.env.INGEST_TOKEN ?? "local-dev-ingest";
+const ADMIN_EMAIL = "orders-site-admin-api-test@example.com";
+const USER_EMAIL = "orders-site-user-api-test@example.com";
+const PASSWORD = "orders-site-api-test-password";
+const PREFIX = "SITETEST";
+
+if (!API_URL || !DBURL || /pnhd\.ru/.test(API_URL)) {
+  throw new Error("Set API_URL and DBURL to a local API and its test database");
+}
+
+let adminCookie = "";
+let userCookie = "";
+
+const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const res = await fetch(`${API_URL}${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? JSON.parse(text) : null };
+};
+
+const asAdmin = { Cookie: "" };
+const ingest = (body: unknown, token: string | null = INGEST_TOKEN) =>
+  call("POST", "/api/orders/site", body, token === null ? {} : { Authorization: `Bearer ${token}` });
+
+const orders = () => mongoose.connection.db!.collection("orders");
+const users = () => mongoose.connection.db!.collection("users");
+
+const NUMBER = `ST-9${String(Date.now()).slice(-3)}`;
+const OLD_NUMBER = `ST-8${String(Date.now()).slice(-3)}`;
+
+const siteOrder = (number: string, extra: Record<string, unknown> = {}) => ({
+  number,
+  contacts: {
+    name: `${PREFIX} Мария`,
+    phone: "+7 999 555-01-01",
+    email: "maria@example.com",
+    telegram: "@maria",
+    comment: "Позвонить после 18",
+    delivery: "delivery",
+    city: "Казань",
+    address: "ул. Баумана, 1",
+  },
+  promocode: { name: "SPRING10", percent: 10, fullTotal: 5000 },
+  total: 4500,
+  items: [
+    {
+      garment: "Футболка Classic",
+      method: "dtf",
+      qty: 3,
+      total: 4500,
+      fullTotal: 5000,
+      lines: [{ color: "Чёрный", qty: 3, perItem: 1500, total: 4500, sizes: [["M", 2], ["L", 1]] }],
+      prints: [{ side: "front", method: "dtf", format: "A4", wCm: 21, hCm: 29.7 }],
+    },
+  ],
+  files: [
+    {
+      name: `${number}-front.png`,
+      title: "Файл печати",
+      kind: "print_png",
+      side: "front",
+      item: 0,
+      type: "image/png",
+      sizeBytes: 123456,
+      widthPx: 2480,
+      heightPx: 3508,
+    },
+  ],
+  ...extra,
+});
+
+const idAt = (iso: string) =>
+  new mongoose.Types.ObjectId(Math.floor(Date.parse(iso) / 1000).toString(16).padStart(8, "0") + randomBytes(8).toString("hex"));
+
+const cleanup = async () => {
+  await orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
+  await orders().deleteMany({ order_number: { $in: [NUMBER, OLD_NUMBER] } });
+  await users().deleteMany({ email: { $in: [ADMIN_EMAIL, USER_EMAIL] } });
+};
+
+const login = async (email: string) => {
+  const res = await fetch(`${API_URL}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password: PASSWORD }),
+  });
+  assert.equal(res.status, 200);
+  return (res.headers.get("set-cookie") ?? "").split(";")[0];
+};
+
+before(async () => {
+  await mongoose.connect(DBURL, { dbName: "studio" });
+  await cleanup();
+  const passwordHash = await bcrypt.hash(PASSWORD, 10);
+  const base = { name: "API test", phone: "+70000000000", passwordHash, isVerified: true, createdAt: new Date(), updatedAt: new Date() };
+  await users().insertMany([
+    { ...base, email: ADMIN_EMAIL, role: "admin" },
+    { ...base, email: USER_EMAIL, role: "user" },
+  ]);
+  adminCookie = await login(ADMIN_EMAIL);
+  userCookie = await login(USER_EMAIL);
+  asAdmin.Cookie = adminCookie;
+});
+
+after(async () => {
+  await cleanup();
+  await mongoose.disconnect();
+});
+
+describe("ingest token", () => {
+  test("refuses a missing or wrong token and writes nothing", async () => {
+    assert.equal((await ingest(siteOrder(NUMBER), null)).status, 401);
+    assert.equal((await ingest(siteOrder(NUMBER), "wrong-token")).status, 401);
+    assert.equal(await orders().countDocuments({ order_number: NUMBER }), 0);
+  });
+
+  test("a session cookie is not a token", async () => {
+    const res = await call("POST", "/api/orders/site", siteOrder(NUMBER), { Cookie: adminCookie });
+    assert.equal(res.status, 401);
+  });
+
+  test("answers 503 when the server has no token configured", async () => {
+    const saved = process.env.ORDERS_INGEST_TOKEN;
+    delete process.env.ORDERS_INGEST_TOKEN;
+    try {
+      const errors: Array<{ status?: number }> = [];
+      const req = { headers: { authorization: `Bearer ${INGEST_TOKEN}` } };
+      requireIngestToken(req as never, {} as never, ((err?: { status?: number }) => errors.push(err ?? {})) as never);
+      assert.equal(errors[0].status, 503);
+    } finally {
+      if (saved !== undefined) process.env.ORDERS_INGEST_TOKEN = saved;
+    }
+  });
+});
+
+describe("ingest", () => {
+  test("refuses a malformed body", async () => {
+    assert.equal((await ingest({ ...siteOrder(NUMBER), number: "12" })).status, 400);
+    assert.equal((await ingest({ ...siteOrder(NUMBER), items: [] })).status, 400);
+    assert.equal((await ingest({ ...siteOrder(NUMBER), total: "много" })).status, 400);
+    assert.equal(await orders().countDocuments({ order_number: NUMBER }), 0);
+  });
+
+  test("stores the order once, and a repeat updates it instead of adding a second", async () => {
+    const first = await ingest(siteOrder(NUMBER));
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.json, { ok: true, number: NUMBER, created: true });
+    const second = await ingest(siteOrder(NUMBER, { total: 4400 }));
+    assert.deepEqual(second.json, { ok: true, number: NUMBER, created: false });
+    assert.equal(await orders().countDocuments({ order_number: NUMBER }), 1);
+    const doc = await orders().findOne({ order_number: NUMBER });
+    assert.equal(doc!.discounted_price, 4400);
+    assert.equal(doc!.total_price, 5000);
+    assert.equal(doc!.source, "constructor");
+  });
+});
+
+describe("site orders in the admin", () => {
+  const find = async () => {
+    const res = await call("GET", `/api/orders/admin?search=${NUMBER}`, undefined, asAdmin);
+    return res.json;
+  };
+
+  test("the list finds it by its ST number and shows that number", async () => {
+    const list = await find();
+    assert.equal(list.total, 1);
+    const item = list.data[0];
+    assert.equal(item.shortId, NUMBER);
+    assert.equal(item.source, "constructor");
+    assert.equal(item.owner_name, `${PREFIX} Мария`);
+    assert.equal(item.total_price, 5000);
+    assert.equal(item.discounted_price, 4400);
+    assert.equal(item.promocode, "SPRING10");
+    assert.equal(item.isShipping, true);
+    assert.equal(item.itemsCount, 1);
+    assert.equal(item.hasPrint, true);
+    assert.equal(item.anonymized, false);
+  });
+
+  test("the list also finds it by phone and name", async () => {
+    const byPhone = await call("GET", "/api/orders/admin?search=%2B7%20999%20555-01-01", undefined, asAdmin);
+    assert.ok(byPhone.json.data.some((o: { shortId: string }) => o.shortId === NUMBER));
+    const byName = await call("GET", `/api/orders/admin?search=${encodeURIComponent(`${PREFIX} мария`)}`, undefined, asAdmin);
+    assert.ok(byName.json.data.some((o: { shortId: string }) => o.shortId === NUMBER));
+  });
+
+  test("the card has items, sizes and file details but no file link", async () => {
+    const id = (await find()).data[0]._id;
+    const res = await call("GET", `/api/orders/admin/${id}`, undefined, asAdmin);
+    assert.equal(res.status, 200);
+    const order = res.json.data;
+    assert.equal(order.order_number, NUMBER);
+    assert.equal(order.owner_telegram, "@maria");
+    assert.equal(order.shipping_address, "Казань, ул. Баумана, 1");
+    assert.equal(order.order_details[0].name, "Футболка Classic");
+    assert.equal(order.order_details[0].color, "Чёрный");
+    assert.deepEqual(order.order_details[0].qty, [
+      { name: "M", qty: 2, userQty: 2 },
+      { name: "L", qty: 1, userQty: 1 },
+    ]);
+    assert.deepEqual(order.print_files, [
+      {
+        name: `${NUMBER}-front.png`,
+        title: "Файл печати",
+        kind: "print_png",
+        side: "front",
+        item: 0,
+        type: "image/png",
+        sizeBytes: 123456,
+        widthPx: 2480,
+        heightPx: 3508,
+        widthCm: 21,
+        heightCm: 29.7,
+        dpi: 300,
+      },
+    ]);
+  });
+
+  test("the summary counts it, with the discounted sum and the promocode", async () => {
+    const at = new Date().toISOString().replace("Z", "%2B00:00");
+    const before = (await call("GET", `/api/orders/admin/summary?at=${at}`, undefined, asAdmin)).json;
+    const bump = `ST-7${String(Date.now()).slice(-3)}`;
+    try {
+      await ingest(siteOrder(bump, { total: 1000, promocode: { name: `${PREFIX}PROMO`, percent: 10, fullTotal: 1111 } }));
+      const after = (await call("GET", `/api/orders/admin/summary?at=${at}`, undefined, asAdmin)).json;
+      assert.equal(after.today.count, before.today.count + 1);
+      assert.equal(after.today.sum, before.today.sum + 1000);
+      assert.deepEqual(
+        after.today.promocodes.find((p: { name: string }) => p.name === `${PREFIX}PROMO`),
+        { name: `${PREFIX}PROMO`, count: 1 }
+      );
+    } finally {
+      await orders().deleteMany({ order_number: bump });
+    }
+  });
+});
+
+describe("retention", () => {
+  test("erases contacts of old orders, keeps number, items, sums and promocode", async () => {
+    await orders().insertMany([
+      {
+        _id: idAt("2019-05-10T12:00:00+03:00"),
+        owner_name: `${PREFIX} Старая корзина`,
+        owner_phone: "79995550102",
+        owner_email: "old@example.com",
+        comment: "комментарий",
+        total_price: 2000,
+        discounted_price: 1800,
+        isShipping: true,
+        shipping_price: 400,
+        shipping_city: { city: "Омск" },
+        shipping_point: { name: "ПВЗ", location: { address_full: "ул. Ленина" } },
+        promocode: { name: "OLDPROMO" },
+        order_details: [{ name: "Худи", qtyAll: 1 }],
+      },
+      {
+        _id: idAt("2019-05-11T12:00:00+03:00"),
+        order_number: OLD_NUMBER,
+        source: "constructor",
+        owner_name: `${PREFIX} Старый принт`,
+        owner_phone: "79995550103",
+        owner_email: "oldprint@example.com",
+        owner_telegram: "@old",
+        shipping_address: "Омск, ул. Ленина, 1",
+        total_price: 3000,
+        discounted_price: 3000,
+        isShipping: true,
+        promocode: { name: "" },
+        order_details: [{ name: "Футболка", print: true }],
+      },
+    ]);
+    const summaryAt = "2019-05-20T12:00:00%2B03:00";
+    const before = (await call("GET", `/api/orders/admin/summary?at=${summaryAt}`, undefined, asAdmin)).json;
+
+    const result = await anonymizeExpired({ now: new Date("2019-08-01T00:00:00+03:00"), days: 30 });
+    assert.ok(result >= 2);
+
+    const cart = await orders().findOne({ owner_phone: "" , total_price: 2000, "promocode.name": "OLDPROMO" });
+    assert.ok(cart);
+    assert.equal(cart!.owner_name, "");
+    assert.equal(cart!.owner_email, "");
+    assert.equal(cart!.comment, "");
+    assert.equal(cart!.shipping_city, undefined);
+    assert.equal(cart!.shipping_point, undefined);
+    assert.ok(cart!.anonymizedAt instanceof Date);
+    assert.equal(cart!.discounted_price, 1800);
+    assert.equal(cart!.order_details[0].name, "Худи");
+
+    const print = await orders().findOne({ order_number: OLD_NUMBER });
+    assert.equal(print!.owner_name, "");
+    assert.equal(print!.owner_telegram, "");
+    assert.equal(print!.shipping_address, "");
+    assert.ok(print!.anonymizedAt instanceof Date);
+    assert.equal(print!.total_price, 3000);
+
+    const after = (await call("GET", `/api/orders/admin/summary?at=${summaryAt}`, undefined, asAdmin)).json;
+    assert.deepEqual(after, before);
+  });
+
+  test("does not touch orders younger than the term", async () => {
+    const fresh = await orders().findOne({ order_number: NUMBER });
+    assert.equal(fresh!.owner_name, `${PREFIX} Мария`);
+    assert.equal(fresh!.anonymizedAt, undefined);
+  });
+
+  test("a repeated send does not bring the contacts back", async () => {
+    await orders().updateOne({ order_number: OLD_NUMBER }, { $set: { owner_name: "" } });
+    const res = await ingest(siteOrder(OLD_NUMBER));
+    assert.equal(res.status, 200);
+    assert.equal((await orders().findOne({ order_number: OLD_NUMBER }))!.owner_name, "");
+  });
+});
+
+describe("forget the customer", () => {
+  test("only an admin can do it", async () => {
+    const id = (await orders().findOne({ order_number: NUMBER }))!._id.toHexString();
+    assert.equal((await call("POST", `/api/orders/admin/${id}/forget`)).status, 401);
+    assert.equal((await call("POST", `/api/orders/admin/${id}/forget`, undefined, { Cookie: userCookie })).status, 403);
+    assert.equal((await orders().findOne({ order_number: NUMBER }))!.owner_name, `${PREFIX} Мария`);
+  });
+
+  test("erases contacts at once and keeps the order itself", async () => {
+    const id = (await orders().findOne({ order_number: NUMBER }))!._id.toHexString();
+    const res = await call("POST", `/api/orders/admin/${id}/forget`, undefined, asAdmin);
+    assert.equal(res.status, 200);
+    assert.equal(res.json.data.owner_name, "");
+    assert.equal(res.json.data.owner_phone, "");
+    assert.equal(res.json.data.owner_email, "");
+    assert.equal(res.json.data.owner_telegram, "");
+    assert.equal(res.json.data.comment, "");
+    assert.equal(res.json.data.shipping_address, "");
+    assert.equal(res.json.data.discounted_price, 4400);
+    assert.equal(res.json.data.order_details[0].name, "Футболка Classic");
+    assert.ok(res.json.data.anonymizedAt);
+    const list = await call("GET", `/api/orders/admin?search=${NUMBER}`, undefined, asAdmin);
+    assert.equal(list.json.data[0].anonymized, true);
+    assert.equal(list.json.data[0].owner_name, "");
+  });
+
+  test("a repeat is harmless, an unknown order is 404, a malformed id is 400", async () => {
+    const id = (await orders().findOne({ order_number: NUMBER }))!._id.toHexString();
+    assert.equal((await call("POST", `/api/orders/admin/${id}/forget`, undefined, asAdmin)).status, 200);
+    assert.equal((await call("POST", "/api/orders/admin/000000000000000000000000/forget", undefined, asAdmin)).status, 404);
+    assert.equal((await call("POST", "/api/orders/admin/nope/forget", undefined, asAdmin)).status, 400);
+  });
+});
