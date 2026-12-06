@@ -61,6 +61,8 @@ jobs:
           MAIL_LOGIN: ${{ vars.MAIL_LOGIN }}
           MAIL_PASS: ${{ secrets.MAIL_PASS }}
           STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          ORDERS_INGEST_TOKEN: ${{ secrets.ORDERS_INGEST_TOKEN }}
+          ORDER_RETENTION_DAYS: ${{ vars.ORDER_RETENTION_DAYS }}
           PAYMENT_AUTH: ${{ secrets.PAYMENT_AUTH }}
           CDEK_AUTH_URL: ${{ vars.CDEK_AUTH_URL }}
           CDEK_CLIENT_ID: ${{ secrets.CDEK_CLIENT_ID }}
@@ -106,6 +108,8 @@ jobs:
             echo "MAIL_LOGIN=${MAIL_LOGIN}"
             echo "MAIL_PASS=${MAIL_PASS}"
             echo "STOCK_TOKEN=${STOCK_TOKEN}"
+            echo "ORDERS_INGEST_TOKEN=${ORDERS_INGEST_TOKEN}"
+            echo "ORDER_RETENTION_DAYS=${ORDER_RETENTION_DAYS:-365}"
             echo "PAYMENT_AUTH=${PAYMENT_AUTH}"
             echo "CDEK_AUTH_URL=${CDEK_AUTH_URL}"
             echo "CDEK_CLIENT_ID=${CDEK_CLIENT_ID}"
