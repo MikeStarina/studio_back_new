@@ -51,6 +51,7 @@ const fileSchema = Joi.object({
 
 const siteOrderSchema = Joi.object({
   number: Joi.string().pattern(/^ST-\d{4,}$/).required(),
+  source: Joi.string().valid("constructor", "cart").default("constructor"),
   contacts: Joi.object({
     name: text,
     phone: text,
@@ -74,6 +75,7 @@ const siteOrderSchema = Joi.object({
 
 type SiteOrderBody = {
   number: string;
+  source: "constructor" | "cart";
   contacts: { name: string; phone: string; email: string; telegram: string; comment: string; delivery: string; city: string; address: string };
   promocode?: { name: string; percent: number; fullTotal: number } | null;
   total: number;
@@ -128,7 +130,7 @@ const toOrder = (body: SiteOrderBody) => {
   return {
     order_number: body.number,
     order_key: body.number,
-    source: "constructor",
+    source: body.source,
     owner_name: contacts.name,
     owner_phone: contacts.phone,
     owner_email: contacts.email,

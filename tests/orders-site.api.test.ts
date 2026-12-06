@@ -47,6 +47,7 @@ const users = () => mongoose.connection.db!.collection("users");
 
 const NUMBER = `ST-9${String(Date.now()).slice(-3)}`;
 const OLD_NUMBER = `ST-8${String(Date.now()).slice(-3)}`;
+const CART_NUMBER = `ST-7${String(Date.now()).slice(-3)}`;
 
 const siteOrder = (number: string, extra: Record<string, unknown> = {}) => ({
   number,
@@ -94,7 +95,7 @@ const idAt = (iso: string) =>
 
 const cleanup = async () => {
   await orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
-  await orders().deleteMany({ order_number: { $in: [NUMBER, OLD_NUMBER] } });
+  await orders().deleteMany({ order_number: { $in: [NUMBER, OLD_NUMBER, CART_NUMBER] } });
   await users().deleteMany({ email: { $in: [ADMIN_EMAIL, USER_EMAIL] } });
 };
 
@@ -172,6 +173,13 @@ describe("ingest", () => {
     assert.equal(doc!.discounted_price, 4400);
     assert.equal(doc!.total_price, 5000);
     assert.equal(doc!.source, "constructor");
+  });
+
+  test("keeps the source the site sends: a print order from the cart is marked as cart", async () => {
+    assert.equal((await ingest(siteOrder(CART_NUMBER, { source: "shop" }))).status, 400);
+    assert.equal((await ingest(siteOrder(CART_NUMBER, { source: "cart" }))).status, 200);
+    const doc = await orders().findOne({ order_number: CART_NUMBER });
+    assert.equal(doc!.source, "cart");
   });
 });
 
