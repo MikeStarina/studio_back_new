@@ -71,7 +71,7 @@ const siteOrder = (number: string, extra: Record<string, unknown> = {}) => ({
       total: 4500,
       fullTotal: 5000,
       lines: [{ color: "Чёрный", qty: 3, perItem: 1500, total: 4500, sizes: [["M", 2], ["L", 1]] }],
-      prints: [{ side: "front", method: "dtf", format: "A4", wCm: 21, hCm: 29.7 }],
+      prints: [{ side: "front", method: "dtf", format: "A4", wCm: 21, hCm: 29.7, sourceDpi: 72 }],
     },
   ],
   files: [
@@ -86,6 +86,7 @@ const siteOrder = (number: string, extra: Record<string, unknown> = {}) => ({
       widthPx: 2480,
       heightPx: 3508,
     },
+    { name: `${number}-preview.png`, title: "Макет на изделии", kind: "preview", side: "front", item: 0, type: "image/png", sizeBytes: 5000 },
   ],
   ...extra,
 });
@@ -239,8 +240,10 @@ describe("site orders in the admin", () => {
         heightPx: 3508,
         widthCm: 21,
         heightCm: 29.7,
-        dpi: 300,
+        // The file itself is 300 dpi; the quality is that of the customer's image on this side.
+        dpi: 72,
       },
+      { name: `${NUMBER}-preview.png`, title: "Макет на изделии", kind: "preview", side: "front", item: 0, type: "image/png", sizeBytes: 5000 },
     ]);
   });
 

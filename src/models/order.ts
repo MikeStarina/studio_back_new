@@ -112,7 +112,7 @@ export interface IOrder {
       printPrice: number;
       method?: string;
       lines?: Array<{ color: string; qty: number; perItem: number; total: number; sizes: Array<{ name: string; qty: number }> }>;
-      sides?: Array<{ side: string; method: string; format: string; wCm: number; hCm: number }>;
+      sides?: Array<{ side: string; method: string; format: string; wCm: number; hCm: number; sourceDpi?: number }>;
       front_print?: string;
       back_print?: string;
       lsleeve_print?: string;
@@ -326,6 +326,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
         format: { type: String },
         wCm: { type: Number },
         hCm: { type: Number },
+        sourceDpi: { type: Number },
         _id: false,
       }],
       front_print: { type: String },

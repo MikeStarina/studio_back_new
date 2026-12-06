@@ -12,6 +12,7 @@ const printSchema = Joi.object({
   format: Joi.string().max(40).allow("").default(""),
   wCm: Joi.number().min(0).default(0),
   hCm: Joi.number().min(0).default(0),
+  sourceDpi: Joi.number().integer().min(1),
 });
 
 const lineSchema = Joi.object({
@@ -85,7 +86,7 @@ type SiteOrderBody = {
     qty: number;
     total: number;
     lines: Array<{ color: string; qty: number; perItem: number; total: number; sizes: Array<[string, number]> }>;
-    prints: Array<{ side: string; method: string; format: string; wCm: number; hCm: number }>;
+    prints: Array<{ side: string; method: string; format: string; wCm: number; hCm: number; sourceDpi?: number }>;
   }>;
   files: Array<{
     name: string;
@@ -104,16 +105,17 @@ type SiteOrderBody = {
   roistat?: string;
 };
 
-const CM_PER_INCH = 2.54;
-
-// The site knows the print size per side of each item; a file's dpi follows from its pixels and that size.
+// The print file is always rendered at full resolution, so its pixels say nothing about quality.
+// Quality is the weakest customer image on that side, as the constructor measured it; previews and PDFs get none.
 const withPrintSize = (file: SiteOrderBody["files"][number], items: SiteOrderBody["items"]) => {
   const print = file.item === undefined ? undefined : items[file.item]?.prints.find((p) => p.side === file.side);
-  const widthCm = file.widthCm ?? (print?.wCm || undefined);
-  const heightCm = file.heightCm ?? (print?.hCm || undefined);
-  const dpi =
-    file.dpi ?? (file.widthPx && widthCm ? Math.round(file.widthPx / (widthCm / CM_PER_INCH)) : undefined);
-  return { ...file, widthCm, heightCm, dpi };
+  const isPrintFile = file.kind === "print_png";
+  return {
+    ...file,
+    widthCm: isPrintFile ? print?.wCm || undefined : undefined,
+    heightCm: isPrintFile ? print?.hCm || undefined : undefined,
+    dpi: isPrintFile ? print?.sourceDpi : undefined,
+  };
 };
 
 const sizeTotals = (lines: SiteOrderBody["items"][number]["lines"]) => {
