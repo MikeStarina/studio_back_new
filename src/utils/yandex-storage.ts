@@ -66,7 +66,8 @@ const getClient = () => {
       region,
       endpoint,
       credentials: { accessKeyId, secretAccessKey },
-      forcePathStyle: false,
+      // Yandex uses bucket.host addresses; a local stand-in storage needs host/bucket ones.
+      forcePathStyle: process.env.YANDEX_S3_FORCE_PATH_STYLE === "true",
     }),
     bucket,
   };

@@ -337,22 +337,37 @@ const IMPORT_MAX_HTML = 300 * 1024;
 const IMPORT_MAX_COVER = 1024 * 1024;
 
 // The import key is not an admin login: the declared type must match the file's own signature.
-const COVER_SIGNATURE: Record<string, (b: Buffer) => boolean> = {
-  "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
-  "image/png": (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
-  "image/webp": (b) => b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP",
-};
+const isJpeg = (b: Buffer) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+const COVER_SIGNATURE = new Map<string, (b: Buffer) => boolean>([
+  ["image/jpeg", isJpeg],
+  ["image/jpg", isJpeg],
+  ["image/png", (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))],
+  ["image/webp", (b) => b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP"],
+]);
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 const parseImportCover = (value: unknown) => {
   const { type, data } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  const matches = typeof type === "string" ? COVER_SIGNATURE[type] : undefined;
+  const matches = typeof type === "string" ? COVER_SIGNATURE.get(type) : undefined;
   const bytes = typeof data === "string" ? Buffer.from(data, "base64") : Buffer.alloc(0);
   if (!matches || !bytes.length || bytes.length > IMPORT_MAX_COVER || !matches(bytes)) {
     throw ServerError.error400("cover: { type, data } — jpg, png или webp в base64, до 1 МБ");
   }
   return { type: type as string, ext: ALLOWED_MIME[type as string], bytes };
+};
+
+const uploadImportCover = async (cover: ReturnType<typeof parseImportCover>) => {
+  try {
+    return await uploadBlogCoverObject(
+      `${getBlogCoversPrefix()}/${crypto.randomUUID()}${cover.ext}`,
+      cover.bytes,
+      cover.type
+    );
+  } catch (err) {
+    console.error("Blog cover upload failed:", err);
+    throw ServerError.error500("Не удалось загрузить обложку в хранилище");
+  }
 };
 
 const parseImportBody = (body: Record<string, unknown>) => {
@@ -424,37 +439,37 @@ export const importBlog = async (
     if (existing && !untouched) {
       return next(ServerError.error409("Статья с таким адресом уже есть"));
     }
-    const coverUrl = cover
-      ? await uploadBlogCoverObject(
-          `${getBlogCoversPrefix()}/${crypto.randomUUID()}${cover.ext}`,
-          cover.bytes,
-          cover.type
-        )
-      : undefined;
+    const coverUrl = cover ? await uploadImportCover(cover) : undefined;
 
-    if (existing) {
-      const oldCover = existing.cover;
-      Object.assign(existing, fields, { blog: { __html: html } });
-      if (coverUrl) existing.cover = coverUrl;
-      await existing.save();
-      if (coverUrl) await safeDeleteStorageUrl(oldCover);
-      return res
-        .status(200)
-        .send({ id: existing.id, slug, status: "updated" });
+    try {
+      if (existing) {
+        const oldCover = existing.cover;
+        Object.assign(existing, fields, { blog: { __html: html } });
+        if (coverUrl) existing.cover = coverUrl;
+        await existing.save();
+        if (coverUrl) await safeDeleteStorageUrl(oldCover);
+        return res
+          .status(200)
+          .send({ id: existing.id, slug, status: "updated" });
+      }
+
+      const doc = await blog.create({
+        post_id: await nextPostId(),
+        slug,
+        ...fields,
+        createdAt: formatCreatedAt(),
+        cover: coverUrl ?? "",
+        likes: 0,
+        blog: { __html: html },
+        isActive: false,
+        source: "import",
+      });
+      return res.status(201).send({ id: doc.id, slug, status: "created" });
+    } catch (err) {
+      // The post was not written, so nothing points at the file that was just uploaded.
+      await safeDeleteStorageUrl(coverUrl);
+      throw err;
     }
-
-    const doc = await blog.create({
-      post_id: await nextPostId(),
-      slug,
-      ...fields,
-      createdAt: formatCreatedAt(),
-      cover: coverUrl ?? "",
-      likes: 0,
-      blog: { __html: html },
-      isActive: false,
-      source: "import",
-    });
-    return res.status(201).send({ id: doc.id, slug, status: "created" });
   } catch (err: unknown) {
     if (err instanceof ServerError) {
       return next(err);

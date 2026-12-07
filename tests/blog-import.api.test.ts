@@ -3,8 +3,8 @@
  * Never point them at production: they create and delete blog posts with the importtest- slug prefix.
  * The API must run with BLOG_IMPORT_TOKEN equal to IMPORT_TOKEN (32+ characters).
  * Covers go to a stub storage this file starts on S3_STUB_PORT (9555), so the API must run with
- * YANDEX_S3_ENDPOINT=http://localhost:9555 YANDEX_S3_BUCKET=covers YANDEX_S3_ACCESS_KEY_ID=test
- * YANDEX_S3_SECRET_ACCESS_KEY=test CDN_PUBLIC_URL=http://cdn.test
+ * YANDEX_S3_ENDPOINT=http://127.0.0.1:9555 YANDEX_S3_FORCE_PATH_STYLE=true YANDEX_S3_BUCKET=covers
+ * YANDEX_S3_ACCESS_KEY_ID=test YANDEX_S3_SECRET_ACCESS_KEY=test CDN_PUBLIC_URL=http://cdn.test
  *
  *   API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27117 IMPORT_TOKEN=... npm run test:api
  */
@@ -24,14 +24,19 @@ if (!API_URL || !DBURL || /pnhd\.ru/.test(API_URL) || TOKEN.length < 32) {
 
 type StoredObject = { method: string; path: string; type: string; body: Buffer };
 const stored: StoredObject[] = [];
-// Answers like an S3 bucket in virtual-host style: covers.localhost:<port>/<key>.
+let storageDown = false;
+// Answers like an S3 storage in path style: 127.0.0.1:<port>/covers/<key>.
 const storage = http.createServer((req, res) => {
   const chunks: Buffer[] = [];
   req.on("data", (c: Buffer) => chunks.push(c));
   req.on("end", () => {
+    if (storageDown) {
+      res.writeHead(403);
+      return res.end();
+    }
     stored.push({
       method: req.method ?? "",
-      path: (req.url ?? "").split("?")[0],
+      path: (req.url ?? "").split("?")[0].replace(/^\/covers/, ""),
       type: String(req.headers["content-type"] ?? ""),
       body: Buffer.concat(chunks),
     });
@@ -42,6 +47,7 @@ const storage = http.createServer((req, res) => {
 
 const webp = (size = 64) =>
   Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 "), Buffer.alloc(size, 7)]);
+const jpeg = () => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 7)]);
 const cover = (bytes: Buffer, type = "image/webp") => ({ type, data: bytes.toString("base64") });
 
 const posts = () => mongoose.connection.db!.collection("blogs");
@@ -87,7 +93,7 @@ const today = () => {
 };
 
 before(async () => {
-  await new Promise<void>((resolve) => storage.listen(Number(process.env.S3_STUB_PORT ?? 9555), "::", resolve));
+  await new Promise<void>((resolve) => storage.listen(Number(process.env.S3_STUB_PORT ?? 9555), "127.0.0.1", resolve));
   await mongoose.connect(DBURL, { dbName: "studio" });
   await cleanup();
   await users().deleteMany({ email: ADMIN_EMAIL });
@@ -264,6 +270,10 @@ describe("blog import with a cover", () => {
       cover(Buffer.from("<script>alert(1)</script>")),
       cover(Buffer.from("<svg></svg>"), "image/svg+xml"),
       cover(webp(), "image/png"),
+      cover(webp(), "toString"),
+      cover(webp(), "constructor"),
+      cover(webp(), "valueOf"),
+      cover(webp(), "__proto__"),
       cover(webp(2 * 1024 * 1024)),
       { type: "image/webp" },
       "картинка",
@@ -281,5 +291,38 @@ describe("blog import with a cover", () => {
     const before = stored.length;
     assert.equal((await send(draft({ slug: "importtest-cover", cover: cover(webp()) }))).status, 409);
     assert.equal(stored.length, before);
+  });
+
+  test("takes a jpeg declared as image/jpg", async () => {
+    const res = await send(draft({ slug: "importtest-jpg", cover: cover(jpeg(), "image/jpg") }));
+    assert.equal(res.status, 201, JSON.stringify(res.json));
+    assert.match((await posts().findOne({ slug: "importtest-jpg" }))!.cover, /\.jpg$/);
+  });
+
+  test("leaves no stray file when two imports of one new post collide", async () => {
+    const start = stored.length;
+    const both = await Promise.all([
+      send(draft({ slug: "importtest-race", cover: cover(webp(70)) })),
+      send(draft({ slug: "importtest-race", cover: cover(webp(90)) })),
+    ]);
+    assert.ok(both.some((r) => r.status === 201), JSON.stringify(both));
+    const doc = await posts().findOne({ slug: "importtest-race" });
+    const mine = stored.slice(start);
+    const deleted = mine.filter((o) => o.method === "DELETE").map((o) => o.path);
+    const left = mine.filter((o) => o.method === "PUT" && !deleted.includes(o.path)).map((o) => o.path);
+    assert.equal(left.length, 1, JSON.stringify(mine.map((o) => [o.method, o.path])));
+    assert.ok(doc!.cover.endsWith(left[0]));
+  });
+
+  test("names the storage when the cover cannot be uploaded and saves nothing", async () => {
+    storageDown = true;
+    try {
+      const res = await send(draft({ slug: "importtest-nostorage", cover: cover(webp()) }));
+      assert.equal(res.status, 500);
+      assert.equal(res.json.message, "Не удалось загрузить обложку в хранилище");
+      assert.equal(await posts().countDocuments({ slug: "importtest-nostorage" }), 0);
+    } finally {
+      storageDown = false;
+    }
   });
 });
