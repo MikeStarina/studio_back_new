@@ -51,6 +51,7 @@ const users = () => mongoose.connection.db!.collection("users");
 const NUMBER = `ST-9${String(Date.now()).slice(-3)}`;
 const OLD_NUMBER = `ST-8${String(Date.now()).slice(-3)}`;
 const CART_NUMBER = `ST-7${String(Date.now()).slice(-3)}`;
+const LEDGER_NUMBERS = [11, 12, 13].map((lead) => `ST-${lead}${String(Date.now()).slice(-3)}`);
 const TEST_NUMBERS = [6, 5, 4, 3, 2].map((lead) => `ST-${lead}${String(Date.now()).slice(-3)}`);
 
 const siteOrder = (number: string, extra: Record<string, unknown> = {}) => ({
@@ -100,7 +101,7 @@ const idAt = (iso: string) =>
 
 const cleanup = async () => {
   await orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
-  await orders().deleteMany({ order_number: { $in: [NUMBER, OLD_NUMBER, CART_NUMBER, ...TEST_NUMBERS] } });
+  await orders().deleteMany({ order_number: { $in: [NUMBER, OLD_NUMBER, CART_NUMBER, ...TEST_NUMBERS, ...LEDGER_NUMBERS] } });
   // Erased orders lose the name the first line looks for.
   await orders().deleteMany({ "promocode.name": "OLDPROMO" });
   await users().deleteMany({ email: { $in: [ADMIN_EMAIL, USER_EMAIL] } });
@@ -492,5 +493,76 @@ describe("test orders", () => {
     assert.equal(unmarked.status, 200);
     await ingest(body);
     assert.equal(await isTest(number), false);
+  });
+});
+
+describe("ledger import", () => {
+  const [OLD, PROMO, KNOWN] = LEDGER_NUMBERS;
+  const entry = (number: string, extra: Record<string, unknown> = {}) => ({
+    number,
+    receivedAt: "2020-05-10T09:30:00.000Z",
+    source: "constructor",
+    garment: "Футболка Classic + Худи",
+    method: "dtf",
+    qty: 3,
+    total: 4500,
+    promo: false,
+    ...extra,
+  });
+  const importLedger = (entries: unknown, token: string | null = INGEST_TOKEN) =>
+    call("POST", "/api/orders/site/ledger", { entries }, token === null ? {} : { Authorization: `Bearer ${token}` });
+
+  test("refuses a missing token and a malformed list", async () => {
+    assert.equal((await importLedger([entry(OLD)], null)).status, 401);
+    assert.equal((await importLedger([entry("12")])).status, 400);
+    assert.equal((await importLedger([entry(OLD, { receivedAt: "вчера" })])).status, 400);
+    assert.equal(await orders().countDocuments({ order_number: OLD }), 0);
+  });
+
+  test("stores short records dated by the ledger and skips orders already stored", async () => {
+    await ingest(siteOrder(KNOWN));
+    const res = await importLedger([entry(OLD), entry(PROMO, { source: "cart", promo: true }), entry(KNOWN, { total: 1 })]);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json, { ok: true, created: 2, skipped: 1 });
+    assert.deepEqual(await importLedger([entry(OLD)]).then((r) => r.json), { ok: true, created: 0, skipped: 1 });
+
+    const list = await call("GET", `/api/orders/admin?search=${OLD}`, undefined, asAdmin);
+    assert.equal(list.json.total, 1);
+    const { _id, ...item } = list.json.data[0];
+    assert.deepEqual(item, {
+      shortId: OLD,
+      source: "constructor",
+      anonymized: false,
+      imported: true,
+      createdAt: "2020-05-10T09:30:00.000Z",
+      owner_name: "",
+      total_price: 4500,
+      discounted_price: 4500,
+      promocode: "",
+      isShipping: false,
+      itemsCount: 1,
+      hasPrint: true,
+      isTest: false,
+    });
+    const card = await call("GET", `/api/orders/admin/${_id}`, undefined, asAdmin);
+    assert.equal(card.json.data.imported, true);
+    assert.deepEqual(
+      card.json.data.order_details.map((d: { name: string; qtyAll: number; item_price: number; method: string }) => [d.name, d.qtyAll, d.item_price, d.method]),
+      [["Футболка Classic + Худи", 3, 4500, "dtf"]]
+    );
+
+    const promo = await orders().findOne({ order_number: PROMO });
+    assert.equal(promo?.source, "cart");
+    assert.equal(promo?.promocode.name, "применён");
+    // the full order stored earlier is left as it was
+    assert.equal((await orders().findOne({ order_number: KNOWN }))?.discounted_price, 4500);
+  });
+
+  test("a full copy that arrives later replaces the short record", async () => {
+    await ingest(siteOrder(OLD));
+    const stored = await orders().findOne({ order_number: OLD });
+    assert.equal(stored?.imported, false);
+    assert.equal(stored?.owner_name, `${PREFIX} Мария`);
+    assert.equal(await orders().countDocuments({ order_number: OLD }), 1);
   });
 });

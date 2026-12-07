@@ -170,6 +170,7 @@ describe("list", () => {
       shortId: ids.dayStart.slice(-6).toUpperCase(),
       source: "cart",
       anonymized: false,
+      imported: false,
       createdAt: "2020-03-14T21:30:00.000Z",
       owner_name: `${PREFIX} Пётр`,
       owner_phone: "79161234567",

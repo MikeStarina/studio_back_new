@@ -7,7 +7,7 @@ import {
   updateOrderFlag,
   forgetCustomer,
 } from '../controllers/orders-admin';
-import { ingestSiteOrder } from '../controllers/orders-site';
+import { importLedger, ingestSiteOrder } from '../controllers/orders-site';
 import { requireIngestToken } from '../middlewares/ingest-token';
 import { authMiddleware, requireRole } from '../middlewares/auth';
 
@@ -19,6 +19,8 @@ const adminOnly = [authMiddleware, requireRole('admin')];
 router.post('/', createOrder);
 // Print orders from the site server: token access, no session.
 router.post('/site', requireIngestToken, ingestSiteOrder);
+// Orders the site took before it began sending copies here: short records from its ledger.
+router.post('/site/ledger', requireIngestToken, importLedger);
 router.patch('/:id');
 
 router.get('/admin', ...adminOnly, getOrders);
