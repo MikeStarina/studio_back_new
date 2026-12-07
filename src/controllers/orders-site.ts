@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { Joi } from "celebrate";
 import Order from "../models/order";
 import ServerError from "../utils/server-error-class";
+import { isTestOrder } from "../utils/test-order";
 
 const text = Joi.string().trim().allow("").max(2000).default("");
 const count = Joi.number().min(0).required();
@@ -181,7 +182,12 @@ export const ingestSiteOrder = async (req: Request, res: Response, next: NextFun
     if (await Order.exists({ order_number: body.number, anonymizedAt: { $ne: null } })) {
       return res.status(200).send({ ok: true, number: body.number, created: false });
     }
-    const result = await Order.updateOne({ order_number: body.number }, { $set: toOrder(body) }, { upsert: true });
+    // The mark is set once, on arrival: a repeat must not undo what the admin changed by hand.
+    const result = await Order.updateOne(
+      { order_number: body.number },
+      { $set: toOrder(body), $setOnInsert: { isTest: isTestOrder(body.contacts) } },
+      { upsert: true }
+    );
     return res.status(200).send({ ok: true, number: body.number, created: result.upsertedCount === 1 });
   } catch {
     return next(ServerError.error500());
