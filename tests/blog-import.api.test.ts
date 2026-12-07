@@ -8,6 +8,7 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
+import bcrypt from "bcryptjs";
 
 const API_URL = process.env.API_URL ?? "";
 const DBURL = process.env.DBURL ?? "";
@@ -39,13 +40,52 @@ const send = async (body: unknown, auth: string | null = `Bearer ${TOKEN}`) => {
   return { status: res.status, json: (await res.json()) as Record<string, unknown> };
 };
 
+const ADMIN_EMAIL = "blog-import-api-test@example.com";
+const ADMIN_PASSWORD = "blog-import-api-test-password";
+const users = () => mongoose.connection.db!.collection("users");
+let cookie = "";
+
+const patch = async (slug: string, body: unknown) => {
+  const doc = await posts().findOne({ slug });
+  const res = await fetch(`${API_URL}/api/blog/${doc!._id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify(body),
+  });
+  return res.status;
+};
+
+const today = () => {
+  const d = new Date();
+  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+};
+
 before(async () => {
   await mongoose.connect(DBURL, { dbName: "studio" });
   await cleanup();
+  await users().deleteMany({ email: ADMIN_EMAIL });
+  await users().insertOne({
+    email: ADMIN_EMAIL,
+    name: "API test admin",
+    phone: "+70000000003",
+    passwordHash: await bcrypt.hash(ADMIN_PASSWORD, 10),
+    role: "admin",
+    isVerified: true,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  const login = await fetch(`${API_URL}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+  });
+  assert.equal(login.status, 200);
+  cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
 });
 
 after(async () => {
   await cleanup();
+  await users().deleteMany({ email: ADMIN_EMAIL });
   await mongoose.disconnect();
 });
 
@@ -107,6 +147,31 @@ describe("blog import", () => {
       hashtags: [],
     });
     assert.equal((await send(draft({ slug: "importtest-manual" }))).status, 409);
+  });
+
+  test("saves a draft without a cover but does not publish it", async () => {
+    assert.equal((await send(draft({ slug: "importtest-edit" }))).status, 201);
+    assert.equal(await patch("importtest-edit", { title: "Правка", cover: "" }), 200);
+    assert.equal(await patch("importtest-edit", { isActive: true }), 400);
+    const doc = await posts().findOne({ slug: "importtest-edit" });
+    assert.equal(doc!.title, "Правка");
+    assert.equal(doc!.isActive, false);
+  });
+
+  test("refuses to overwrite a draft edited in the admin", async () => {
+    const res = await send(draft({ slug: "importtest-edit", title: "Повтор" }));
+    assert.equal(res.status, 409);
+    assert.equal((await posts().findOne({ slug: "importtest-edit" }))!.title, "Правка");
+  });
+
+  test("dates an imported post by its first publication only", async () => {
+    await posts().updateOne({ slug: "importtest-edit" }, { $set: { createdAt: "01.01.2020" } });
+    assert.equal(await patch("importtest-edit", { isActive: true, cover: "https://cdn.pnhd.ru/x.jpg" }), 200);
+    assert.equal((await posts().findOne({ slug: "importtest-edit" }))!.createdAt, today());
+
+    await posts().updateOne({ slug: "importtest-edit" }, { $set: { createdAt: "01.01.2020", isActive: false } });
+    assert.equal(await patch("importtest-edit", { isActive: true }), 200);
+    assert.equal((await posts().findOne({ slug: "importtest-edit" }))!.createdAt, "01.01.2020");
   });
 
   test("validates the body", async () => {

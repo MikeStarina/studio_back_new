@@ -14,6 +14,8 @@ interface IBlog {
   blog: { __html: string };
   isActive: boolean;
   source?: string;
+  editedAt?: Date;
+  publishedAt?: Date;
 }
 
 const blogSchema = new mongoose.Schema<IBlog>({
@@ -35,7 +37,7 @@ const blogSchema = new mongoose.Schema<IBlog>({
   createdAt: {
     type: String,
   },
-  // Imported drafts come without a cover; the admin form checks it before publishing.
+  // Drafts may have no cover; updateBlog refuses to publish a post without one.
   cover: {
     type: String,
     default: "",
@@ -61,6 +63,13 @@ const blogSchema = new mongoose.Schema<IBlog>({
   },
   source: {
     type: String,
+  },
+  // Set by the admin form: an imported draft is replaced by a repeated import only while both are empty.
+  editedAt: {
+    type: Date,
+  },
+  publishedAt: {
+    type: Date,
   },
 });
 

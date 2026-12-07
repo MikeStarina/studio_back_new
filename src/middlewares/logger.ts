@@ -17,4 +17,6 @@ export const errorLogger = expressWinston.errorLogger({
     new winston.transports.File({ filename: 'error.log' }),
   ],
   format: winston.format.json(),
+  // A failed request carries the same cookie or access key as a successful one.
+  headerBlacklist: ['cookie', 'authorization'],
 });

@@ -60,7 +60,7 @@ const assertBlogBody = (body: Record<string, unknown>, partial = false) => {
     const slug = typeof body.slug === "string" ? body.slug.trim() : "";
     if (!slug) throw ServerError.error400("slug обязателен");
   }
-  if (!partial || "cover" in body) {
+  if (!partial) {
     const cover = typeof body.cover === "string" ? body.cover.trim() : "";
     if (!cover) throw ServerError.error400("cover обязателен");
   }
@@ -183,6 +183,8 @@ export const updateBlog = async (
     delete body._id;
     delete body.__v;
     delete body.post_id;
+    delete body.source;
+    delete body.publishedAt;
     assertBlogBody(body, true);
 
     if (typeof body.title === "string") body.title = body.title.trim();
@@ -207,6 +209,20 @@ export const updateBlog = async (
       body.blog = {
         __html: String((body.blog as { __html: string }).__html),
       };
+    }
+
+    const isActive = "isActive" in body ? body.isActive : existing.isActive !== false;
+    const cover = typeof body.cover === "string" ? body.cover : existing.cover;
+    if (isActive && !cover) {
+      throw ServerError.error400("Без обложки пост нельзя опубликовать");
+    }
+    body.editedAt = new Date();
+    if (isActive && !existing.publishedAt) {
+      body.publishedAt = new Date();
+      // An imported draft may wait for its editor: the site shows the day it went live.
+      if (existing.source === "import" && existing.isActive === false && !("createdAt" in body)) {
+        body.createdAt = formatCreatedAt();
+      }
     }
 
     const doc = await blog.findByIdAndUpdate(req.params.id, body, {
@@ -361,7 +377,12 @@ export const importBlog = async (
 
     const existing = await blog.findOne({ slug });
     if (existing) {
-      if (existing.source !== "import" || existing.isActive !== false) {
+      const untouched =
+        existing.source === "import" &&
+        existing.isActive === false &&
+        !existing.editedAt &&
+        !existing.publishedAt;
+      if (!untouched) {
         return next(ServerError.error409("Статья с таким адресом уже есть"));
       }
       Object.assign(existing, fields, { blog: { __html: html } });
