@@ -13,6 +13,7 @@ interface IBlog {
   author: string;
   blog: { __html: string };
   isActive: boolean;
+  source?: string;
 }
 
 const blogSchema = new mongoose.Schema<IBlog>({
@@ -34,9 +35,10 @@ const blogSchema = new mongoose.Schema<IBlog>({
   createdAt: {
     type: String,
   },
+  // Imported drafts come without a cover; the admin form checks it before publishing.
   cover: {
     type: String,
-    required: true,
+    default: "",
   },
   likes: {
     type: Number,
@@ -56,6 +58,9 @@ const blogSchema = new mongoose.Schema<IBlog>({
   isActive: {
     type: Boolean,
     default: true,
+  },
+  source: {
+    type: String,
   },
 });
 

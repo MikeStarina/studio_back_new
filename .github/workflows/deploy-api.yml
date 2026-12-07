@@ -61,6 +61,7 @@ jobs:
           MAIL_LOGIN: ${{ vars.MAIL_LOGIN }}
           MAIL_PASS: ${{ secrets.MAIL_PASS }}
           STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          BLOG_IMPORT_TOKEN: ${{ secrets.BLOG_IMPORT_TOKEN }}
           PAYMENT_AUTH: ${{ secrets.PAYMENT_AUTH }}
           CDEK_AUTH_URL: ${{ vars.CDEK_AUTH_URL }}
           CDEK_CLIENT_ID: ${{ secrets.CDEK_CLIENT_ID }}
@@ -106,6 +107,7 @@ jobs:
             echo "MAIL_LOGIN=${MAIL_LOGIN}"
             echo "MAIL_PASS=${MAIL_PASS}"
             echo "STOCK_TOKEN=${STOCK_TOKEN}"
+            echo "BLOG_IMPORT_TOKEN=${BLOG_IMPORT_TOKEN}"
             echo "PAYMENT_AUTH=${PAYMENT_AUTH}"
             echo "CDEK_AUTH_URL=${CDEK_AUTH_URL}"
             echo "CDEK_CLIENT_ID=${CDEK_CLIENT_ID}"

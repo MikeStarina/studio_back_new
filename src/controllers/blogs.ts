@@ -301,3 +301,95 @@ export const uploadBlogCover = async (
     );
   }
 };
+
+const IMPORT_SLUG = /^[a-z0-9-]{3,120}$/;
+const IMPORT_MAX_HTML = 300 * 1024;
+
+const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
+const parseImportBody = (body: Record<string, unknown>) => {
+  const slug = text(body.slug);
+  if (!IMPORT_SLUG.test(slug)) {
+    throw ServerError.error400(
+      "slug: от 3 до 120 символов, только строчные латинские буквы, цифры и дефис"
+    );
+  }
+  const title = text(body.title);
+  if (!title || title.length > 200) {
+    throw ServerError.error400("title: от 1 до 200 символов");
+  }
+  if (body.subtitle !== undefined && typeof body.subtitle !== "string") {
+    throw ServerError.error400("subtitle должен быть строкой");
+  }
+  const subtitle = text(body.subtitle);
+  if (subtitle.length > 300) {
+    throw ServerError.error400("subtitle: не больше 300 символов");
+  }
+  const html = typeof body.html === "string" ? body.html : "";
+  if (!html.trim() || html.trim() === "<p></p>") {
+    throw ServerError.error400("html: текст статьи обязателен");
+  }
+  if (Buffer.byteLength(html) > IMPORT_MAX_HTML) {
+    throw ServerError.error400("html: не больше 300 КБ");
+  }
+  const rawTags = body.hashtags ?? [];
+  if (
+    !Array.isArray(rawTags) ||
+    rawTags.length > 10 ||
+    rawTags.some((t) => typeof t !== "string" || t.length > 50)
+  ) {
+    throw ServerError.error400("hashtags: до 10 строк, каждая до 50 символов");
+  }
+  if (body.author !== undefined && typeof body.author !== "string") {
+    throw ServerError.error400("author должен быть строкой");
+  }
+  const author = text(body.author);
+  if (author.length > 100) {
+    throw ServerError.error400("author: не больше 100 символов");
+  }
+  return { slug, title, subtitle, html, hashtags: normalizeHashtags(rawTags), author };
+};
+
+/** Draft from an external generator; auth is the BLOG_IMPORT_TOKEN check in the route. */
+export const importBlog = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { slug, html, ...fields } = parseImportBody(req.body ?? {});
+
+    const existing = await blog.findOne({ slug });
+    if (existing) {
+      if (existing.source !== "import" || existing.isActive !== false) {
+        return next(ServerError.error409("Статья с таким адресом уже есть"));
+      }
+      Object.assign(existing, fields, { blog: { __html: html } });
+      await existing.save();
+      return res
+        .status(200)
+        .send({ id: existing.id, slug, status: "updated" });
+    }
+
+    const doc = await blog.create({
+      post_id: await nextPostId(),
+      slug,
+      ...fields,
+      createdAt: formatCreatedAt(),
+      cover: "",
+      likes: 0,
+      blog: { __html: html },
+      isActive: false,
+      source: "import",
+    });
+    return res.status(201).send({ id: doc.id, slug, status: "created" });
+  } catch (err: unknown) {
+    if (err instanceof ServerError) {
+      return next(err);
+    }
+    if (isValidationError(err)) {
+      return next(ServerError.error400("Некорректные данные статьи"));
+    }
+    return next(ServerError.error500());
+  }
+};

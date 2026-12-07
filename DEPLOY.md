@@ -41,6 +41,7 @@ Create Environments **`stage`** and **`prod`**.
 | `SSH_KEY` | private deploy SSH key |
 | `JWT_SECRET` | подпись сессий: случайная строка от 48 символов |
 | `MAIL_PASS`, `STOCK_TOKEN`, `PAYMENT_AUTH` | почта, вебхук остатков, платежи |
+| `BLOG_IMPORT_TOKEN` | ключ приёма черновиков блога (`POST /api/blog/import`): случайная строка от 32 символов; пусто или короче — приём выключен |
 | `CDEK_CLIENT_ID`, `CDEK_CLIENT_SECRET` | доступ к API СДЭК |
 | `YANDEX_S3_ACCESS_KEY_ID`, `YANDEX_S3_SECRET_ACCESS_KEY` | хранилище файлов |
 | `CORS_ORIGINS` | необязательно: дополнительные адреса сайта через запятую (локальная разработка) |
