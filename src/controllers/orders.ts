@@ -9,6 +9,7 @@ import { getPaymentConfirmation } from "./payment";
 import order from "../models/order";
 import { findActivePromocode, NO_PROMOCODE } from "./promocodes";
 import { bitrixFetch } from "../utils/bitrix";
+import { isTestOrder } from "../utils/test-order";
 
 export const createOrder = async (
   req: Request,
@@ -46,7 +47,8 @@ export const createOrder = async (
     shipping_price: orderData.shipping_price,
     shipping_point: orderData.shipping_point,
     shipping: orderData.isShipping ? 'Доставка по РФ' : 'Самовывоз из студии',
-    roistat: orderData.roistat
+    roistat: orderData.roistat,
+    isTest: isTestOrder({ name: String(orderData.owner_name ?? ""), phone: String(orderData.owner_phone ?? "") }),
   };
 
   let printingService = false;

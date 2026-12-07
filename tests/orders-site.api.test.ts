@@ -457,6 +457,31 @@ describe("test orders", () => {
     assert.equal(await isTest(number), false);
   });
 
+  test("marks a catalog cart order with test contacts, and leaves a customer one unmarked", async () => {
+    const cartOrder = async (owner_name: string) => {
+      const res = await call("POST", "/api/orders", {
+        owner_name,
+        owner_phone: "+7 921 555-01-01",
+        owner_email: "cart-mark-test@example.com",
+        order_total_price: 1200,
+        order_discounted_price: 1200,
+        order_key: "cart-mark-test",
+        items: [{ name: "Футболка", qtyAll: 1, item_price: 1200, printPrice: 0 }],
+        isShipping: false,
+        shipping_price: 0,
+        roistat: "n/a",
+      });
+      assert.equal(res.status, 200);
+      return (await orders().findOne({ _id: new mongoose.Types.ObjectId(res.json.id) }))?.isTest;
+    };
+    try {
+      assert.equal(await cartOrder("Автотестов Тест · @pinhead_test"), true);
+      assert.equal(await cartOrder("Мария Иванова"), false);
+    } finally {
+      await orders().deleteMany({ owner_email: "cart-mark-test@example.com" });
+    }
+  });
+
   test("a repeat does not bring back a mark the admin removed", async () => {
     const number = TEST_NUMBERS[4];
     const body = siteOrder(number, { contacts: { ...contacts, name: "Тест" } });
