@@ -24,8 +24,15 @@ export const createOrder = async (
 
   // The cart keeps an applied code for days: a code switched off or expired since then gives no discount.
   let activePromocode;
+  let orderNumber: string | undefined;
   try {
     activePromocode = await findActivePromocode(orderData.order_promocode?.name);
+    // The site server issues the number, but it comes here through the browser:
+    // a malformed or already used one is dropped, and the order is saved without a number.
+    const requested = typeof orderData.order_number === "string" && /^ST-\d{4,}$/.test(orderData.order_number)
+      ? orderData.order_number
+      : undefined;
+    orderNumber = requested && !(await Order.exists({ order_number: requested })) ? requested : undefined;
   } catch (e) {
     return next(e);
   }
@@ -49,6 +56,7 @@ export const createOrder = async (
     shipping: orderData.isShipping ? 'Доставка по РФ' : 'Самовывоз из студии',
     roistat: orderData.roistat,
     isTest: isTestOrder({ name: String(orderData.owner_name ?? ""), phone: String(orderData.owner_phone ?? "") }),
+    ...(orderNumber ? { order_number: orderNumber } : {}),
   };
 
   let printingService = false;
