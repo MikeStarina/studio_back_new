@@ -174,6 +174,17 @@ describe("blog import", () => {
     assert.equal((await posts().findOne({ slug: "importtest-edit" }))!.createdAt, "01.01.2020");
   });
 
+  test("refuses a second post with the same address", async () => {
+    const create = await fetch(`${API_URL}/api/blog`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ slug: "importtest-one", title: "Дубль", cover: "c", blog: { __html: "<p>x</p>" } }),
+    });
+    assert.equal(create.status, 409);
+    assert.equal(await patch("importtest-manual", { slug: "importtest-one" }), 409);
+    assert.equal(await posts().countDocuments({ slug: "importtest-one" }), 1);
+  });
+
   test("validates the body", async () => {
     const bad = [
       draft({ slug: "Bad Slug" }),

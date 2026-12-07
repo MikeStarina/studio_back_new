@@ -26,6 +26,14 @@ const isValidationError = (err: unknown): boolean =>
       (err as { name: string }).name === "ValidationError"
   );
 
+const isMongoDuplicateKey = (err: unknown): boolean =>
+  Boolean(
+    err &&
+      typeof err === "object" &&
+      "code" in err &&
+      (err as { code?: number }).code === 11000
+  );
+
 const safeDeleteStorageUrl = async (url?: string | null) => {
   const key = url ? keyFromCdnUrl(url) : null;
   // The address comes from a request body: only this section's own folder may be cleaned up.
@@ -161,6 +169,9 @@ export const createBlog = async (
     if (err instanceof ServerError) {
       return next(err);
     }
+    if (isMongoDuplicateKey(err)) {
+      return next(ServerError.error409("Статья с таким адресом уже есть"));
+    }
     if (isValidationError(err)) {
       return next(ServerError.error400("Некорректные данные поста"));
     }
@@ -245,6 +256,9 @@ export const updateBlog = async (
   } catch (err: unknown) {
     if (err instanceof ServerError) {
       return next(err);
+    }
+    if (isMongoDuplicateKey(err)) {
+      return next(ServerError.error409("Статья с таким адресом уже есть"));
     }
     if (isValidationError(err)) {
       return next(ServerError.error400("Некорректные данные поста"));
@@ -407,6 +421,9 @@ export const importBlog = async (
   } catch (err: unknown) {
     if (err instanceof ServerError) {
       return next(err);
+    }
+    if (isMongoDuplicateKey(err)) {
+      return next(ServerError.error409("Статья с таким адресом уже есть"));
     }
     if (isValidationError(err)) {
       return next(ServerError.error400("Некорректные данные статьи"));
