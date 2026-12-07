@@ -78,19 +78,87 @@ const searchFilter = (search: string): FilterQuery<IOrder> => {
   };
 };
 
+// The same levels the admin panel shows on a print file: below 150 dpi is low, below 200 is medium.
+const DPI_LOW = 150;
+const DPI_OK = 200;
+
+const filesWithDpi = (range: Record<string, number>) => ({ print_files: { $elemMatch: { dpi: range } } });
+
+// The order is as good as its worst print file.
+const QUALITY_FILTERS: Record<string, FilterQuery<IOrder>> = {
+  low: filesWithDpi({ $gt: 0, $lt: DPI_LOW }),
+  medium: { $and: [filesWithDpi({ $gte: DPI_LOW, $lt: DPI_OK }), { $nor: [filesWithDpi({ $gt: 0, $lt: DPI_LOW })] }] },
+  ok: { $and: [filesWithDpi({ $gte: DPI_OK }), { $nor: [filesWithDpi({ $gt: 0, $lt: DPI_OK })] }] },
+};
+
+const PRINTED: FilterQuery<IOrder> = {
+  order_details: {
+    $elemMatch: {
+      $or: [
+        { print: true },
+        { printPrice: { $gt: 0 } },
+        { "prints.0": { $exists: true } },
+        ...["front_print", "back_print", "lsleeve_print", "rsleeve_print"].map((side) => ({ [side]: { $nin: [null, ""] } })),
+      ],
+    },
+  },
+};
+
+const WITH_PROMOCODE: FilterQuery<IOrder> = { "promocode.name": { $nin: [null, ""] } };
+
+// Orders stored before the source field are catalog cart ones.
+const CHOICE_FILTERS: Record<string, Record<string, FilterQuery<IOrder>>> = {
+  source: { constructor: { source: "constructor" }, cart: { source: { $ne: "constructor" } } },
+  delivery: { delivery: { isShipping: true }, pickup: { isShipping: { $ne: true } } },
+  promo: { yes: WITH_PROMOCODE, no: { $nor: [WITH_PROMOCODE] } },
+  print: { yes: PRINTED, no: { $nor: [PRINTED] } },
+  quality: QUALITY_FILTERS,
+};
+
+const choiceFilters = (query: Request["query"]) =>
+  Object.entries(CHOICE_FILTERS).flatMap(([param, choices]) => {
+    const value = queryString(query[param]);
+    if (!value) return [];
+    if (!Object.prototype.hasOwnProperty.call(choices, value)) throw ServerError.error400(`Некорректный фильтр: ${param}`);
+    return [choices[value]];
+  });
+
 const listFilter = (query: Request["query"]): FilterQuery<IOrder> => {
   const search = queryString(query.search);
   const from = queryString(query.from);
   const to = queryString(query.to);
-  const filter: FilterQuery<IOrder> = search ? searchFilter(search) : {};
+  const conditions: FilterQuery<IOrder>[] = [...(search ? [searchFilter(search)] : []), ...choiceFilters(query)];
   if (from || to) {
-    filter._id = {
-      ...(from ? { $gte: idAtTime(parseDay(from)) } : {}),
-      ...(to ? { $lt: idAtTime(parseDay(to) + DAY_MS) } : {}),
-    };
+    conditions.push({
+      _id: {
+        ...(from ? { $gte: idAtTime(parseDay(from)) } : {}),
+        ...(to ? { $lt: idAtTime(parseDay(to) + DAY_MS) } : {}),
+      },
+    });
   }
-  if (queryString(query.hideTest) === "1") filter.isTest = { $ne: true };
-  return filter;
+  if (queryString(query.hideTest) === "1") conditions.push({ isTest: { $ne: true } });
+  return conditions.length > 0 ? { $and: conditions } : {};
+};
+
+// What each column of the list is sorted by; the value is computed the way the list shows it.
+const SHORT_ID = { $ifNull: ["$order_number", { $toUpper: { $substrCP: [{ $toString: "$_id" }, 18, 6] } }] };
+const SORT_KEYS: Record<string, unknown> = {
+  date: "$_id",
+  number: SHORT_ID,
+  client: { $ifNull: ["$owner_name", ""] },
+  total: { $ifNull: ["$discounted_price", "$total_price"] },
+  promo: { $ifNull: ["$promocode.name", ""] },
+  delivery: { $eq: ["$isShipping", true] },
+  items: { $size: { $ifNull: ["$order_details", []] } },
+};
+
+const listSort = (query: Request["query"]) => {
+  const sort = queryString(query.sort) || "date";
+  const dir = queryString(query.dir) || "desc";
+  if (!Object.prototype.hasOwnProperty.call(SORT_KEYS, sort) || !["asc", "desc"].includes(dir)) {
+    throw ServerError.error400("Некорректная сортировка");
+  }
+  return { key: SORT_KEYS[sort], direction: dir === "asc" ? (1 as const) : (-1 as const) };
 };
 
 type ListedOrder = Pick<
@@ -184,13 +252,18 @@ export const getOrders = async (req: Request, res: Response, next: NextFunction)
     const filter = listFilter(req.query);
     const limit = Math.min(positiveInt(req.query.limit, PAGE_LIMIT_DEFAULT), PAGE_LIMIT_MAX);
     const requestedPage = positiveInt(req.query.page, 1);
+    const { key, direction } = listSort(req.query);
     const [total, docs] = await Promise.all([
       Order.countDocuments(filter),
-      Order.find(filter, LIST_FIELDS)
-        .sort({ _id: -1 })
-        .skip((requestedPage - 1) * limit)
-        .limit(limit)
-        .lean<ListedOrder[]>(),
+      // Russian names sort by the alphabet and ST numbers by value (ST-9 before ST-10); equal values keep newest first.
+      Order.aggregate<ListedOrder>([
+        { $match: filter },
+        { $addFields: { sortKey: key } },
+        { $sort: { sortKey: direction, _id: -1 } },
+        { $skip: (requestedPage - 1) * limit },
+        { $limit: limit },
+        { $project: LIST_FIELDS },
+      ]).collation({ locale: "ru", numericOrdering: true }),
     ]);
     return res.status(200).send({
       data: docs.map(toListItem),

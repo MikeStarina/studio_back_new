@@ -327,3 +327,89 @@ describe("summary", () => {
     assert.equal((await call("GET", "/api/orders/admin/summary?at=bad")).status, 400);
   });
 });
+
+describe("filters and sorting", () => {
+  const SITE_NUMBERS = [9, 10, 100].map((n) => `ST-97${String(Date.now()).slice(-3)}${n}`);
+  const names = async (query: string) => {
+    const res = await call("GET", `/api/orders/admin?search=${PREFIX}&${query.includes("limit=") ? "" : "limit=20&"}${query}`);
+    assert.equal(res.status, 200, query);
+    return res.json.data.map((o: { owner_name: string }) => o.owner_name.replace(`${PREFIX} `, ""));
+  };
+
+  before(async () => {
+    const site = (n: number, name: string, dpis: number[], fields: Record<string, unknown> = {}) =>
+      insert(`2020-04-0${n + 1}T12:00:00+03:00`, {
+        owner_name: `${PREFIX} ${name}`,
+        source: "constructor",
+        order_number: SITE_NUMBERS[n],
+        total_price: 5000 + n,
+        discounted_price: 5000 + n,
+        order_details: [{ name: "Футболка", print: true }],
+        print_files: dpis.map((dpi, i) => ({ name: `${i}.png`, kind: "print_png", dpi })),
+        ...fields,
+      });
+    await site(0, "Сайт низкое", [72, 300], {
+      isShipping: true,
+      order_details: [{ name: "Футболка", print: true }, { name: "Худи", print: true }, { name: "Свитшот", print: true }],
+    });
+    await site(1, "Сайт среднее", [150, 300]);
+    await site(2, "Сайт хорошее", [200]);
+  });
+
+  after(async () => {
+    await orders().deleteMany({ order_number: { $in: SITE_NUMBERS } });
+  });
+
+  test("filters by source", async () => {
+    assert.deepEqual(await names("source=constructor"), ["Сайт хорошее", "Сайт среднее", "Сайт низкое"]);
+    assert.deepEqual(await names("source=cart"), ["Анна", "Без скидки", "Тест", "Пётр", "Вчера", "Февраль"]);
+  });
+
+  test("filters by delivery", async () => {
+    assert.deepEqual(await names("delivery=delivery"), ["Сайт низкое", "Анна"]);
+    assert.deepEqual(await names("delivery=pickup&source=cart"), ["Без скидки", "Тест", "Пётр", "Вчера", "Февраль"]);
+  });
+
+  test("filters by promocode", async () => {
+    assert.deepEqual(await names("promo=yes"), ["Анна", "Без скидки", "Пётр"]);
+    assert.deepEqual(await names("promo=no&source=cart"), ["Тест", "Вчера", "Февраль"]);
+  });
+
+  test("filters by print", async () => {
+    assert.deepEqual(await names("print=yes"), ["Сайт хорошее", "Сайт среднее", "Сайт низкое", "Пётр"]);
+    assert.deepEqual(await names("print=no"), ["Анна", "Без скидки", "Тест", "Вчера", "Февраль"]);
+  });
+
+  test("filters by the worst print file of the order", async () => {
+    assert.deepEqual(await names("quality=low"), ["Сайт низкое"]);
+    assert.deepEqual(await names("quality=medium"), ["Сайт среднее"]);
+    assert.deepEqual(await names("quality=ok"), ["Сайт хорошее"]);
+  });
+
+  test("sorts by every column in both directions", async () => {
+    assert.deepEqual(await names("sort=date&dir=asc&source=cart"), ["Февраль", "Вчера", "Пётр", "Тест", "Без скидки", "Анна"]);
+    assert.deepEqual(await names("sort=client&dir=asc"), [
+      "Анна", "Без скидки", "Вчера", "Пётр", "Сайт низкое", "Сайт среднее", "Сайт хорошее", "Тест", "Февраль",
+    ]);
+    // the sum is the discounted price, or the full one when there is no discount
+    assert.deepEqual(await names("sort=total&dir=asc&source=cart"), ["Февраль", "Без скидки", "Анна", "Вчера", "Пётр", "Тест"]);
+    assert.deepEqual(await names("sort=total&dir=desc&source=cart"), ["Тест", "Пётр", "Вчера", "Анна", "Без скидки", "Февраль"]);
+    // numbers go by value, not by letters: …9, …10, …100
+    assert.deepEqual(await names("sort=number&dir=asc&source=constructor"), ["Сайт низкое", "Сайт среднее", "Сайт хорошее"]);
+    assert.deepEqual(await names("sort=number&dir=desc&source=constructor"), ["Сайт хорошее", "Сайт среднее", "Сайт низкое"]);
+    assert.deepEqual(await names("sort=promo&dir=desc&promo=yes"), ["Анна", "Пётр", "Без скидки"]);
+    assert.deepEqual(await names("sort=delivery&dir=desc&source=cart"), ["Анна", "Без скидки", "Тест", "Пётр", "Вчера", "Февраль"]);
+    // equal values keep newest first
+    assert.deepEqual((await names("sort=items&dir=desc")).slice(0, 3), ["Сайт низкое", "Пётр", "Сайт хорошее"]);
+  });
+
+  test("pages a sorted list", async () => {
+    assert.deepEqual(await names("sort=client&dir=asc&limit=2&page=2"), ["Вчера", "Пётр"]);
+  });
+
+  test("refuses unknown filter and sort values", async () => {
+    for (const query of ["source=shop", "delivery=post", "promo=maybe", "print=1", "quality=bad", "sort=price", "dir=up"]) {
+      assert.equal((await call("GET", `/api/orders/admin?${query}`)).status, 400, query);
+    }
+  });
+});
