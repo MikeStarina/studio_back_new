@@ -2,6 +2,9 @@
  * HTTP tests for POST /api/blog/import against a running API and its own database.
  * Never point them at production: they create and delete blog posts with the importtest- slug prefix.
  * The API must run with BLOG_IMPORT_TOKEN equal to IMPORT_TOKEN (32+ characters).
+ * Covers go to a stub storage this file starts on S3_STUB_PORT (9555), so the API must run with
+ * YANDEX_S3_ENDPOINT=http://localhost:9555 YANDEX_S3_BUCKET=covers YANDEX_S3_ACCESS_KEY_ID=test
+ * YANDEX_S3_SECRET_ACCESS_KEY=test CDN_PUBLIC_URL=http://cdn.test
  *
  *   API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27117 IMPORT_TOKEN=... npm run test:api
  */
@@ -9,6 +12,7 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
+import http from "node:http";
 
 const API_URL = process.env.API_URL ?? "";
 const DBURL = process.env.DBURL ?? "";
@@ -17,6 +21,28 @@ const TOKEN = process.env.IMPORT_TOKEN ?? "";
 if (!API_URL || !DBURL || /pnhd\.ru/.test(API_URL) || TOKEN.length < 32) {
   throw new Error("Set API_URL, DBURL and IMPORT_TOKEN for a local API and its test database");
 }
+
+type StoredObject = { method: string; path: string; type: string; body: Buffer };
+const stored: StoredObject[] = [];
+// Answers like an S3 bucket in virtual-host style: covers.localhost:<port>/<key>.
+const storage = http.createServer((req, res) => {
+  const chunks: Buffer[] = [];
+  req.on("data", (c: Buffer) => chunks.push(c));
+  req.on("end", () => {
+    stored.push({
+      method: req.method ?? "",
+      path: (req.url ?? "").split("?")[0],
+      type: String(req.headers["content-type"] ?? ""),
+      body: Buffer.concat(chunks),
+    });
+    res.writeHead(req.method === "DELETE" ? 204 : 200, { ETag: '"stub"' });
+    res.end();
+  });
+});
+
+const webp = (size = 64) =>
+  Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 "), Buffer.alloc(size, 7)]);
+const cover = (bytes: Buffer, type = "image/webp") => ({ type, data: bytes.toString("base64") });
 
 const posts = () => mongoose.connection.db!.collection("blogs");
 const cleanup = () => posts().deleteMany({ slug: { $regex: "^importtest-" } });
@@ -61,6 +87,7 @@ const today = () => {
 };
 
 before(async () => {
+  await new Promise<void>((resolve) => storage.listen(Number(process.env.S3_STUB_PORT ?? 9555), "::", resolve));
   await mongoose.connect(DBURL, { dbName: "studio" });
   await cleanup();
   await users().deleteMany({ email: ADMIN_EMAIL });
@@ -87,6 +114,7 @@ after(async () => {
   await cleanup();
   await users().deleteMany({ email: ADMIN_EMAIL });
   await mongoose.disconnect();
+  storage.close();
 });
 
 describe("blog import", () => {
@@ -204,5 +232,54 @@ describe("blog import", () => {
       assert.equal(res.status, 400, JSON.stringify(res.json));
       assert.equal(typeof res.json.message, "string");
     }
+  });
+});
+
+describe("blog import with a cover", () => {
+  test("uploads the cover and puts its address into the draft", async () => {
+    const bytes = webp();
+    const res = await send(draft({ slug: "importtest-cover", cover: cover(bytes) }));
+    assert.equal(res.status, 201);
+    const doc = await posts().findOne({ slug: "importtest-cover" });
+    assert.match(doc!.cover, /^http:\/\/cdn\.test\/blog-covers\/[0-9a-f-]{36}\.webp$/);
+    const put = stored.find((o) => o.method === "PUT" && doc!.cover.endsWith(o.path));
+    assert.ok(put, "the cover reached the storage");
+    assert.equal(put!.type, "image/webp");
+    assert.deepEqual(put!.body, bytes);
+    assert.equal(doc!.isActive, false);
+  });
+
+  test("replaces the cover of an untouched draft and removes the old file", async () => {
+    const old = (await posts().findOne({ slug: "importtest-cover" }))!.cover;
+    const res = await send(draft({ slug: "importtest-cover", cover: cover(webp(80)) }));
+    assert.equal(res.status, 200);
+    const doc = await posts().findOne({ slug: "importtest-cover" });
+    assert.notEqual(doc!.cover, old);
+    assert.ok(stored.some((o) => o.method === "DELETE" && old.endsWith(o.path)), "the old cover was deleted");
+  });
+
+  test("refuses a cover that is not a picture or is too large", async () => {
+    const before = stored.length;
+    const bad = [
+      cover(Buffer.from("<script>alert(1)</script>")),
+      cover(Buffer.from("<svg></svg>"), "image/svg+xml"),
+      cover(webp(), "image/png"),
+      cover(webp(2 * 1024 * 1024)),
+      { type: "image/webp" },
+      "картинка",
+    ];
+    for (const c of bad) {
+      const res = await send(draft({ slug: "importtest-badcover", cover: c }));
+      assert.equal(res.status, 400, JSON.stringify(res.json));
+    }
+    assert.equal(await posts().countDocuments({ slug: "importtest-badcover" }), 0);
+    assert.equal(stored.length, before);
+  });
+
+  test("does not upload a cover for a post it may not change", async () => {
+    await posts().updateOne({ slug: "importtest-cover" }, { $set: { isActive: true } });
+    const before = stored.length;
+    assert.equal((await send(draft({ slug: "importtest-cover", cover: cover(webp()) }))).status, 409);
+    assert.equal(stored.length, before);
   });
 });
