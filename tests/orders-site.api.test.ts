@@ -51,6 +51,7 @@ const users = () => mongoose.connection.db!.collection("users");
 const NUMBER = `ST-9${String(Date.now()).slice(-3)}`;
 const OLD_NUMBER = `ST-8${String(Date.now()).slice(-3)}`;
 const CART_NUMBER = `ST-7${String(Date.now()).slice(-3)}`;
+const TEST_NUMBERS = [6, 5, 4, 3, 2].map((lead) => `ST-${lead}${String(Date.now()).slice(-3)}`);
 
 const siteOrder = (number: string, extra: Record<string, unknown> = {}) => ({
   number,
@@ -99,7 +100,7 @@ const idAt = (iso: string) =>
 
 const cleanup = async () => {
   await orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
-  await orders().deleteMany({ order_number: { $in: [NUMBER, OLD_NUMBER, CART_NUMBER] } });
+  await orders().deleteMany({ order_number: { $in: [NUMBER, OLD_NUMBER, CART_NUMBER, ...TEST_NUMBERS] } });
   // Erased orders lose the name the first line looks for.
   await orders().deleteMany({ "promocode.name": "OLDPROMO" });
   await users().deleteMany({ email: { $in: [ADMIN_EMAIL, USER_EMAIL] } });
@@ -433,5 +434,63 @@ describe("logs", () => {
     assert.ok(line, "the action is logged");
     assert.equal(JSON.parse(line).meta.userId, adminId);
     assert.ok(!(await lines("request.log")).some((l) => l.includes(`search=${marker}`)), "the search is not logged");
+  });
+});
+
+describe("test orders", () => {
+  const contacts = siteOrder("ST-0000").contacts;
+  const isTest = async (number: string) => (await orders().findOne({ order_number: number }))?.isTest;
+
+  test("marks an order with the test name, test Telegram or test phone", async () => {
+    const [byName, byTelegram, byPhone] = TEST_NUMBERS;
+    await ingest(siteOrder(byName, { contacts: { ...contacts, name: "Автотестов Тест" } }));
+    await ingest(siteOrder(byTelegram, { contacts: { ...contacts, name: "Мария", telegram: "@Pinhead_Test" } }));
+    await ingest(siteOrder(byPhone, { contacts: { ...contacts, name: "Мария", phone: "+7 (900) 123-45-67" } }));
+    assert.equal(await isTest(byName), true);
+    assert.equal(await isTest(byTelegram), true);
+    assert.equal(await isTest(byPhone), true);
+  });
+
+  test("leaves a customer order unmarked, even with a surname that starts like the word", async () => {
+    const number = TEST_NUMBERS[3];
+    await ingest(siteOrder(number, { contacts: { ...contacts, name: "Тестова Мария" } }));
+    assert.equal(await isTest(number), false);
+  });
+
+  test("marks a catalog cart order with test contacts, and leaves a customer one unmarked", async () => {
+    const cartOrder = async (owner_name: string) => {
+      const res = await call("POST", "/api/orders", {
+        owner_name,
+        owner_phone: "+7 921 555-01-01",
+        owner_email: "cart-mark-test@example.com",
+        order_total_price: 1200,
+        order_discounted_price: 1200,
+        order_key: "cart-mark-test",
+        items: [{ name: "Футболка", qtyAll: 1, item_price: 1200, printPrice: 0 }],
+        isShipping: false,
+        shipping_price: 0,
+        roistat: "n/a",
+      });
+      assert.equal(res.status, 200);
+      return (await orders().findOne({ _id: new mongoose.Types.ObjectId(res.json.id) }))?.isTest;
+    };
+    try {
+      assert.equal(await cartOrder("Автотестов Тест · @pinhead_test"), true);
+      assert.equal(await cartOrder("Мария Иванова"), false);
+    } finally {
+      await orders().deleteMany({ owner_email: "cart-mark-test@example.com" });
+    }
+  });
+
+  test("a repeat does not bring back a mark the admin removed", async () => {
+    const number = TEST_NUMBERS[4];
+    const body = siteOrder(number, { contacts: { ...contacts, name: "Тест" } });
+    await ingest(body);
+    const stored = await orders().findOne({ order_number: number });
+    assert.equal(stored?.isTest, true);
+    const unmarked = await call("PATCH", `/api/orders/admin/${stored?._id}`, { isTest: false }, asAdmin);
+    assert.equal(unmarked.status, 200);
+    await ingest(body);
+    assert.equal(await isTest(number), false);
   });
 });
