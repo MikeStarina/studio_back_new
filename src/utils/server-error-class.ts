@@ -30,6 +30,16 @@ class ServerError extends Error {
     return new ServerError(404, errMessage)
   };
 
+  static error409(message?: string) {
+    const errMessage = message ? message : 'Конфликт данных';
+    return new ServerError(409, errMessage)
+  };
+
+  static error503(message?: string) {
+    const errMessage = message ? message : 'Сервис временно недоступен';
+    return new ServerError(503, errMessage)
+  };
+
   static error500(message?: string) {
     const errMessage = message ? message : 'На сервере произошла ошибка';
     return new ServerError(500, errMessage)

@@ -13,6 +13,9 @@ interface IBlog {
   author: string;
   blog: { __html: string };
   isActive: boolean;
+  source?: string;
+  editedAt?: Date;
+  publishedAt?: Date;
 }
 
 const blogSchema = new mongoose.Schema<IBlog>({
@@ -30,13 +33,15 @@ const blogSchema = new mongoose.Schema<IBlog>({
   slug: {
     type: String,
     required: true,
+    unique: true,
   },
   createdAt: {
     type: String,
   },
+  // Drafts may have no cover; updateBlog refuses to publish a post without one.
   cover: {
     type: String,
-    required: true,
+    default: "",
   },
   likes: {
     type: Number,
@@ -56,6 +61,16 @@ const blogSchema = new mongoose.Schema<IBlog>({
   isActive: {
     type: Boolean,
     default: true,
+  },
+  source: {
+    type: String,
+  },
+  // Set by the admin form: an imported draft is replaced by a repeated import only while both are empty.
+  editedAt: {
+    type: Date,
+  },
+  publishedAt: {
+    type: Date,
   },
 });
 
