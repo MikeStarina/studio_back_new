@@ -29,6 +29,7 @@ import { getYandexArtToken } from "./utils/yandex-art-token";
 import bodyParser from "body-parser";
 import dealaddrouter from './routes/deal-add-hook';
 import { CORS_ORIGINS, FRONTEND_URL, UPLOAD_OPTIONS } from "./config";
+import { startOrderRetention } from "./controllers/orders-retention";
 
 dotenv.config();
 
@@ -65,6 +66,7 @@ app.use(express.static(path.join(__dirname + "/public")));
 
 mongoose.set("strictQuery", true);
 mongoose.connect(DBURL, { dbName: "studio" });
+startOrderRetention();
 
 app.use(requestLogger);
 

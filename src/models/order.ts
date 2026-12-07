@@ -110,6 +110,9 @@ export interface IOrder {
       item_price: number;
       print: boolean;
       printPrice: number;
+      method?: string;
+      lines?: Array<{ color: string; qty: number; perItem: number; total: number; sizes: Array<{ name: string; qty: number }> }>;
+      sides?: Array<{ side: string; method: string; format: string; wCm: number; hCm: number; sourceDpi?: number }>;
       front_print?: string;
       back_print?: string;
       lsleeve_print?: string;
@@ -139,10 +142,52 @@ export interface IOrder {
   ];
   isPayed: boolean;
   roistat: string;
+  isTest?: boolean;
+  source?: string;
+  order_number?: string;
+  owner_telegram?: string;
+  shipping_address?: string;
+  anonymizedAt?: Date;
+  print_files?: Array<{
+    name: string;
+    title?: string;
+    kind?: string;
+    side?: string;
+    item?: number;
+    type?: string;
+    sizeBytes?: number;
+    widthPx?: number;
+    heightPx?: number;
+    widthCm?: number;
+    heightCm?: number;
+    dpi?: number;
+  }>;
 }
 
 const orderSchema = new mongoose.Schema<IOrder>({
   roistat: {type: String, required: false},
+  isTest: { type: Boolean, default: false },
+  // "cart" orders come from the catalog cart; "constructor" ones are print orders sent by the site server.
+  source: { type: String, enum: ["cart", "constructor"], default: "cart" },
+  order_number: { type: String },
+  owner_telegram: { type: String },
+  shipping_address: { type: String },
+  anonymizedAt: { type: Date },
+  print_files: [{
+    name: { type: String },
+    title: { type: String },
+    kind: { type: String },
+    side: { type: String },
+    item: { type: Number },
+    type: { type: String },
+    sizeBytes: { type: Number },
+    widthPx: { type: Number },
+    heightPx: { type: Number },
+    widthCm: { type: Number },
+    heightCm: { type: Number },
+    dpi: { type: Number },
+    _id: false,
+  }],
   order_key: { type: String, required: false },
   owner_name: { type: String, minlength: 1, maxlength: 40, required: false},
   owner_phone: { type: String, required: false },
@@ -248,7 +293,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
   shipping_price: {type: Number},
   isPayed: { type: Boolean, default: false },
   order_status: { type: String, default: "created" },
-  createdAt: { type: Date, default: Date.now() },
+  createdAt: { type: Date, default: Date.now },
   comment: { type: String },
   order_details: [
     {
@@ -266,6 +311,24 @@ const orderSchema = new mongoose.Schema<IOrder>({
       item_price: {type: Number},
       print: {type: Boolean},
       printPrice: {type: Number},
+      method: { type: String },
+      lines: [{
+        color: { type: String },
+        qty: { type: Number },
+        perItem: { type: Number },
+        total: { type: Number },
+        sizes: [{ name: { type: String }, qty: { type: Number }, _id: false }],
+        _id: false,
+      }],
+      sides: [{
+        side: { type: String },
+        method: { type: String },
+        format: { type: String },
+        wCm: { type: Number },
+        hCm: { type: Number },
+        sourceDpi: { type: Number },
+        _id: false,
+      }],
       front_print: { type: String },
       back_print: { type: String },
       lsleeve_print: { type: String },
@@ -300,5 +363,11 @@ const orderSchema = new mongoose.Schema<IOrder>({
     }
   ],
 });
+
+// A re-sent site order is found by its ST number; orders without a number are not covered.
+orderSchema.index(
+  { order_number: 1 },
+  { unique: true, partialFilterExpression: { order_number: { $type: "string" } } }
+);
 
 export default mongoose.model("order", orderSchema);
