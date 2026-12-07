@@ -148,6 +148,7 @@ export interface IOrder {
   owner_telegram?: string;
   shipping_address?: string;
   anonymizedAt?: Date;
+  imported?: boolean;
   print_files?: Array<{
     name: string;
     title?: string;
@@ -173,6 +174,8 @@ const orderSchema = new mongoose.Schema<IOrder>({
   owner_telegram: { type: String },
   shipping_address: { type: String },
   anonymizedAt: { type: Date },
+  // A short record taken from the site ledger: no contacts, sizes or files, they stay in the Bitrix deal.
+  imported: { type: Boolean },
   print_files: [{
     name: { type: String },
     title: { type: String },

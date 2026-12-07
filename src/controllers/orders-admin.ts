@@ -172,6 +172,7 @@ type ListedOrder = Pick<
   | "source"
   | "order_number"
   | "anonymizedAt"
+  | "imported"
 > & {
   _id: mongoose.Types.ObjectId;
   promocode?: { name?: string };
@@ -201,6 +202,7 @@ const toListItem = (o: ListedOrder) => ({
   shortId: o.order_number ?? o._id.toHexString().slice(-6).toUpperCase(),
   source: o.source ?? "cart",
   anonymized: Boolean(o.anonymizedAt),
+  imported: Boolean(o.imported),
   createdAt: orderDate(o._id).toISOString(),
   owner_name: o.owner_name ?? "",
   owner_phone: o.owner_phone,
@@ -223,6 +225,7 @@ const LIST_FIELDS = {
   source: 1,
   order_number: 1,
   anonymizedAt: 1,
+  imported: 1,
   "promocode.name": 1,
   "order_details.print": 1,
   "order_details.printPrice": 1,

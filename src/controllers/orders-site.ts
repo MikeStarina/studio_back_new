@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { Joi } from "celebrate";
+import mongoose from "mongoose";
+import { randomBytes } from "crypto";
 import Order from "../models/order";
 import ServerError from "../utils/server-error-class";
 import { isTestOrder } from "../utils/test-order";
@@ -134,6 +136,7 @@ const toOrder = (body: SiteOrderBody) => {
     order_number: body.number,
     order_key: body.number,
     source: body.source,
+    imported: false,
     owner_name: contacts.name,
     owner_phone: contacts.phone,
     owner_email: contacts.email,
@@ -189,6 +192,68 @@ export const ingestSiteOrder = async (req: Request, res: Response, next: NextFun
       { upsert: true }
     );
     return res.status(200).send({ ok: true, number: body.number, created: result.upsertedCount === 1 });
+  } catch {
+    return next(ServerError.error500());
+  }
+};
+
+const ledgerSchema = Joi.object({
+  entries: Joi.array()
+    .items(
+      Joi.object({
+        number: Joi.string().pattern(/^ST-\d{4,}$/).required(),
+        receivedAt: Joi.date().iso().required(),
+        source: Joi.string().valid("constructor", "cart").default("constructor"),
+        garment: Joi.string().max(1000).allow("").default(""),
+        method: Joi.string().max(200).allow("").default(""),
+        qty: count,
+        total: count,
+        promo: Joi.boolean().default(false),
+      })
+    )
+    .max(10000)
+    .required(),
+});
+
+type LedgerEntry = { number: string; receivedAt: Date; source: string; garment: string; method: string; qty: number; total: number; promo: boolean };
+
+// The order date in the admin panel is the creation time of _id, so the id is made from the ledger time.
+const idAt = (date: Date) =>
+  new mongoose.Types.ObjectId(Math.floor(date.getTime() / 1000).toString(16).padStart(8, "0") + randomBytes(8).toString("hex"));
+
+/**
+ * Orders the site took before it began sending copies here. Its ledger keeps the number, time, garment,
+ * quantity and total, and whether a promocode was used, but not its name; contacts and files are in the Bitrix deal.
+ * An order already stored is left as it is, so the import can be repeated.
+ */
+export const importLedger = async (req: Request, res: Response, next: NextFunction) => {
+  const { value, error } = ledgerSchema.validate(req.body, { stripUnknown: true });
+  if (error) return next(ServerError.error400("Некорректный журнал"));
+  const entries = value.entries as LedgerEntry[];
+  try {
+    let created = 0;
+    for (const entry of entries) {
+      const result = await Order.updateOne(
+        { order_number: entry.number },
+        {
+          $setOnInsert: {
+            _id: idAt(entry.receivedAt),
+            order_key: entry.number,
+            source: entry.source,
+            imported: true,
+            isTest: false,
+            total_price: entry.total,
+            discounted_price: entry.total,
+            promocode: { name: entry.promo ? "применён" : "" },
+            isShipping: false,
+            order_details: [{ name: entry.garment, qtyAll: entry.qty, item_price: entry.total, print: true, method: entry.method }],
+          },
+        },
+        { upsert: true, setDefaultsOnInsert: false }
+      );
+      created += result.upsertedCount;
+    }
+    return res.status(200).send({ ok: true, created, skipped: entries.length - created });
   } catch {
     return next(ServerError.error500());
   }
