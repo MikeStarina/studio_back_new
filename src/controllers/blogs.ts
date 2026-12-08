@@ -348,19 +348,21 @@ const COVER_SIGNATURE = new Map<string, (b: Buffer) => boolean>([
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 const parseImportCover = (value: unknown) => {
-  const { type, data } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const { type, data, titled } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const matches = typeof type === "string" ? COVER_SIGNATURE.get(type) : undefined;
   const bytes = typeof data === "string" ? Buffer.from(data, "base64") : Buffer.alloc(0);
   if (!matches || !bytes.length || bytes.length > IMPORT_MAX_COVER || !matches(bytes)) {
     throw ServerError.error400("cover: { type, data } — jpg, png или webp в base64, до 1 МБ");
   }
-  return { type: type as string, ext: ALLOWED_MIME[type as string], bytes };
+  return { type: type as string, ext: ALLOWED_MIME[type as string], bytes, titled: titled === true };
 };
 
 const uploadImportCover = async (cover: ReturnType<typeof parseImportCover>) => {
   try {
     return await uploadBlogCoverObject(
-      `${getBlogCoversPrefix()}/${crypto.randomUUID()}${cover.ext}`,
+      // "-titled": the title is drawn on the cover, the site hides the repeated heading above it.
+      // A cover uploaded in the admin gets a plain name, so the heading comes back with it.
+      `${getBlogCoversPrefix()}/${crypto.randomUUID()}${cover.titled ? "-titled" : ""}${cover.ext}`,
       cover.bytes,
       cover.type
     );
