@@ -14,6 +14,7 @@ import stockRouter from './routes/stock'
 import aIrouter from './routes/ai-generate';
 import authRouter from './routes/auth';
 import bannersRouter from "./routes/banners";
+import promoBarRouter from "./routes/promo-bar";
 import categoriesRouter from "./routes/categories";
 import tagsRouter from "./routes/tags";
 import feedsRouter from "./routes/feeds";
@@ -100,6 +101,7 @@ app.use("/api/promocodes", promocodeRouter);
 app.use("/api/friends", friendsRouter);
 app.use(fileUpload(UPLOAD_OPTIONS));
 app.use("/api/banners", bannersRouter);
+app.use("/api/promo-bar", promoBarRouter);
 app.use("/api/categories", categoriesRouter);
 app.use("/api/tags", tagsRouter);
 app.use("/api/uploads", uploadRouter);
