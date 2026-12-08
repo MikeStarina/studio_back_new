@@ -255,6 +255,13 @@ describe("blog import with a cover", () => {
     assert.equal(doc!.isActive, false);
   });
 
+  test("marks a cover with the title on it so the site can hide the repeated heading", async () => {
+    const res = await send(draft({ slug: "importtest-titled", cover: { ...cover(webp()), titled: true } }));
+    assert.equal(res.status, 201);
+    const doc = await posts().findOne({ slug: "importtest-titled" });
+    assert.match(doc!.cover, /^http:\/\/cdn\.test\/blog-covers\/[0-9a-f-]{36}-titled\.webp$/);
+  });
+
   test("replaces the cover of an untouched draft and removes the old file", async () => {
     const old = (await posts().findOne({ slug: "importtest-cover" }))!.cover;
     const res = await send(draft({ slug: "importtest-cover", cover: cover(webp(80)) }));
