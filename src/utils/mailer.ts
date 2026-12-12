@@ -14,8 +14,8 @@ type TMailData = {
 };
 
 export const sendMail = async (data: TMailData) => {
-  // Local stand without mail credentials: print the letter instead of failing.
-  if (!MAIL_LOGIN && !IS_PRODUCTION) {
+  // Local stand only (MAIL_STUB=1): print the letter instead of sending it.
+  if (process.env.MAIL_STUB === "1" && !IS_PRODUCTION) {
     console.log(`[mail stub] to=${data.to} subject="${data.subject}" text="${data.payload}"`);
     return;
   }

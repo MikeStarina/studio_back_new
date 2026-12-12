@@ -2,6 +2,8 @@
  * HTTP tests for the "forgot password" answers against a running API and its own database.
  * Never point them at production: they create and delete users and codes.
  *
+ * The API must run with MAIL_STUB=1, so letters go to its log instead of SMTP.
+ *
  *   API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27117 npm run test:api
  */
 import { after, before, describe, test } from "node:test";
@@ -29,6 +31,15 @@ const forgot = async (email: string) => {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email }),
+  });
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+};
+
+const resend = async (email: string) => {
+  const res = await fetch(`${API_URL}/api/auth/resend-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, purpose: "register" }),
   });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 };
@@ -90,5 +101,13 @@ describe("forgot password", () => {
     assert.ok((second.body.retryAfter as number) > 0 && (second.body.retryAfter as number) <= 60);
     const kept = await otps().findOne({ email: VERIFIED, purpose: "reset" });
     assert.equal(String(kept?._id), String(code._id));
+  });
+
+  test("a repeated confirmation code request inside the pause is answered with cooldown", async () => {
+    assert.equal((await resend(UNVERIFIED)).status, 200);
+    const second = await resend(UNVERIFIED);
+    assert.equal(second.status, 400);
+    assert.equal(second.body.code, "cooldown");
+    assert.equal(typeof second.body.retryAfter, "number");
   });
 });

@@ -113,9 +113,11 @@ export const resendOtp = async (
 
     const cooldown = await getResendCooldown(normalizedEmail, purpose);
     if (cooldown > 0) {
-      return next(
-        ServerError.error400(`Повторная отправка возможна через ${cooldown} с`)
-      );
+      return res.status(400).send({
+        code: "cooldown",
+        retryAfter: cooldown,
+        message: `Повторная отправка возможна через ${cooldown} с`,
+      });
     }
 
     await sendOtpEmail(normalizedEmail, purpose);
