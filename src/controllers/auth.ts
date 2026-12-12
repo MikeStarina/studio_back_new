@@ -25,6 +25,17 @@ const otpFailureMessage = (
   }
 };
 
+// Registration already reveals a taken address, so reset answers say plainly why no code comes.
+const resetRefusal = (user: { isVerified: boolean } | null) => {
+  if (!user) {
+    return { status: 404, body: { code: "not_registered", message: "Аккаунта с такой почтой нет" } };
+  }
+  if (!user.isVerified) {
+    return { status: 409, body: { code: "not_verified", message: "Почта не подтверждена" } };
+  }
+  return null;
+};
+
 export const register = async (
   req: Request,
   res: Response,
@@ -106,6 +117,10 @@ export const resendOtp = async (
   const normalizedEmail = String(email).toLowerCase().trim();
   try {
     const user = await userModel.findOne({ email: normalizedEmail });
+    const refusal = purpose === "reset" ? resetRefusal(user) : null;
+    if (refusal) {
+      return res.status(refusal.status).send(refusal.body);
+    }
     // Do not reveal whether the account exists.
     if (!user) {
       return res.send({ message: "Если аккаунт существует, код отправлен" });
@@ -191,16 +206,9 @@ export const forgotPassword = async (
   const normalizedEmail = String(email).toLowerCase().trim();
   try {
     const user = await userModel.findOne({ email: normalizedEmail });
-    // Registration already reveals a taken address, so say plainly why no code comes.
-    if (!user) {
-      return res
-        .status(404)
-        .send({ code: "not_registered", message: "Аккаунта с такой почтой нет" });
-    }
-    if (!user.isVerified) {
-      return res
-        .status(409)
-        .send({ code: "not_verified", message: "Почта не подтверждена" });
+    const refusal = resetRefusal(user);
+    if (refusal) {
+      return res.status(refusal.status).send(refusal.body);
     }
     // Inside the resend pause the current code stays: a new one would reset its attempt counter.
     const retryAfter = await getResendCooldown(normalizedEmail, "reset");

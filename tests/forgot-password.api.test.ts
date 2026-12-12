@@ -38,11 +38,11 @@ const forgot = async (email: string) => {
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 };
 
-const resend = async (email: string) => {
+const resend = async (email: string, purpose: "register" | "reset" = "register") => {
   const res = await fetch(`${API_URL}/api/auth/resend-otp`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Forwarded-For": CLIENT_IP },
-    body: JSON.stringify({ email, purpose: "register" }),
+    body: JSON.stringify({ email, purpose }),
   });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 };
@@ -112,5 +112,15 @@ describe("forgot password", () => {
     assert.equal(second.status, 400);
     assert.equal(second.body.code, "cooldown");
     assert.equal(typeof second.body.retryAfter, "number");
+  });
+
+  test("a repeated reset code request answers like forgot-password and sends nothing", async () => {
+    const unknown = await resend(UNKNOWN, "reset");
+    assert.equal(unknown.status, 404);
+    assert.equal(unknown.body.code, "not_registered");
+    const unverified = await resend(UNVERIFIED, "reset");
+    assert.equal(unverified.status, 409);
+    assert.equal(unverified.body.code, "not_verified");
+    assert.equal(await otps().countDocuments({ email: { $in: [UNKNOWN, UNVERIFIED] }, purpose: "reset" }), 0);
   });
 });

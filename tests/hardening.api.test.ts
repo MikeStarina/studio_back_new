@@ -116,7 +116,8 @@ describe("request limits", () => {
     for (let i = 0; i < 35; i += 1) {
       statuses.push((await post("/api/auth/resend-otp", { email: "nobody@example.com", purpose: "reset" })).status);
     }
-    assert.equal(statuses[0] === 200 || statuses[0] === 429, true);
+    // An unknown address is answered 404 (not_registered) until the limit cuts in.
+    assert.equal([404, 429].includes(statuses[0]), true);
     assert.equal(statuses[34], 429);
   });
 
