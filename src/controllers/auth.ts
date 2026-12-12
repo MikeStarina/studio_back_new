@@ -189,19 +189,31 @@ export const forgotPassword = async (
   const normalizedEmail = String(email).toLowerCase().trim();
   try {
     const user = await userModel.findOne({ email: normalizedEmail });
-    // Always respond success to avoid account enumeration.
-    // Inside the resend pause the current code stays: a new one would reset its attempt counter.
-    if (
-      user &&
-      user.isVerified &&
-      (await getResendCooldown(normalizedEmail, "reset")) === 0
-    ) {
-      await sendOtpEmail(normalizedEmail, "reset");
+    // Registration already reveals a taken address, so say plainly why no code comes.
+    if (!user) {
+      return res
+        .status(404)
+        .send({ code: "not_registered", message: "Аккаунта с такой почтой нет" });
     }
-    return res.send({
-      message: "Если аккаунт существует, код восстановления отправлен на почту",
-    });
+    if (!user.isVerified) {
+      return res
+        .status(409)
+        .send({ code: "not_verified", message: "Почта не подтверждена" });
+    }
+    // Inside the resend pause the current code stays: a new one would reset its attempt counter.
+    const retryAfter = await getResendCooldown(normalizedEmail, "reset");
+    if (retryAfter > 0) {
+      return res.status(429).send({
+        code: "cooldown",
+        retryAfter,
+        message: `Код уже отправлен, новый можно запросить через ${retryAfter} с`,
+      });
+    }
+
+    await sendOtpEmail(normalizedEmail, "reset");
+    return res.send({ message: "Код восстановления отправлен на почту" });
   } catch (err) {
+    console.error("forgot-password failed:", err);
     return next(ServerError.error500());
   }
 };
