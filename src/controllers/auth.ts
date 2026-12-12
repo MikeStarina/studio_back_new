@@ -25,6 +25,17 @@ const otpFailureMessage = (
   }
 };
 
+// Registration already reveals a taken address, so reset answers say plainly why no code comes.
+const resetRefusal = (user: { isVerified: boolean } | null) => {
+  if (!user) {
+    return { status: 404, body: { code: "not_registered", message: "Аккаунта с такой почтой нет" } };
+  }
+  if (!user.isVerified) {
+    return { status: 409, body: { code: "not_verified", message: "Почта не подтверждена" } };
+  }
+  return null;
+};
+
 export const register = async (
   req: Request,
   res: Response,
@@ -106,6 +117,10 @@ export const resendOtp = async (
   const normalizedEmail = String(email).toLowerCase().trim();
   try {
     const user = await userModel.findOne({ email: normalizedEmail });
+    const refusal = purpose === "reset" ? resetRefusal(user) : null;
+    if (refusal) {
+      return res.status(refusal.status).send(refusal.body);
+    }
     // Do not reveal whether the account exists.
     if (!user) {
       return res.send({ message: "Если аккаунт существует, код отправлен" });
@@ -113,9 +128,11 @@ export const resendOtp = async (
 
     const cooldown = await getResendCooldown(normalizedEmail, purpose);
     if (cooldown > 0) {
-      return next(
-        ServerError.error400(`Повторная отправка возможна через ${cooldown} с`)
-      );
+      return res.status(400).send({
+        code: "cooldown",
+        retryAfter: cooldown,
+        message: `Повторная отправка возможна через ${cooldown} с`,
+      });
     }
 
     await sendOtpEmail(normalizedEmail, purpose);
@@ -189,19 +206,24 @@ export const forgotPassword = async (
   const normalizedEmail = String(email).toLowerCase().trim();
   try {
     const user = await userModel.findOne({ email: normalizedEmail });
-    // Always respond success to avoid account enumeration.
-    // Inside the resend pause the current code stays: a new one would reset its attempt counter.
-    if (
-      user &&
-      user.isVerified &&
-      (await getResendCooldown(normalizedEmail, "reset")) === 0
-    ) {
-      await sendOtpEmail(normalizedEmail, "reset");
+    const refusal = resetRefusal(user);
+    if (refusal) {
+      return res.status(refusal.status).send(refusal.body);
     }
-    return res.send({
-      message: "Если аккаунт существует, код восстановления отправлен на почту",
-    });
+    // Inside the resend pause the current code stays: a new one would reset its attempt counter.
+    const retryAfter = await getResendCooldown(normalizedEmail, "reset");
+    if (retryAfter > 0) {
+      return res.status(429).send({
+        code: "cooldown",
+        retryAfter,
+        message: `Код уже отправлен, новый можно запросить через ${retryAfter} с`,
+      });
+    }
+
+    await sendOtpEmail(normalizedEmail, "reset");
+    return res.send({ message: "Код восстановления отправлен на почту" });
   } catch (err) {
+    console.error("forgot-password failed:", err);
     return next(ServerError.error500());
   }
 };

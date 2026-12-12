@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
+import { IS_PRODUCTION } from "../config";
 
 dotenv.config();
 export const MAIL_LOGIN = (process.env.MAIL_LOGIN || "").toString();
@@ -13,6 +14,11 @@ type TMailData = {
 };
 
 export const sendMail = async (data: TMailData) => {
+  // Local stand only (MAIL_STUB=1): print the letter instead of sending it.
+  if (process.env.MAIL_STUB === "1" && !IS_PRODUCTION) {
+    console.log(`[mail stub] to=${data.to} subject="${data.subject}" text="${data.payload}"`);
+    return;
+  }
   const transporter = await nodemailer.createTransport({
     host: "smtp.yandex.ru",
     port: 465,
