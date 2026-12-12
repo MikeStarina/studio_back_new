@@ -25,11 +25,14 @@ const db = () => mongoose.connection.db!;
 const users = () => db().collection("users");
 const otps = () => db().collection("otps");
 const emails = [VERIFIED, UNVERIFIED, UNKNOWN];
+// The API trusts one proxy hop, so a fresh client address per run keeps reruns clear of the per-address limit.
+const octet = () => Math.floor(Math.random() * 254) + 1;
+const CLIENT_IP = `10.${octet()}.${octet()}.${octet()}`;
 
 const forgot = async (email: string) => {
   const res = await fetch(`${API_URL}/api/auth/forgot-password`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": CLIENT_IP },
     body: JSON.stringify({ email }),
   });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
@@ -38,7 +41,7 @@ const forgot = async (email: string) => {
 const resend = async (email: string) => {
   const res = await fetch(`${API_URL}/api/auth/resend-otp`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": CLIENT_IP },
     body: JSON.stringify({ email, purpose: "register" }),
   });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
