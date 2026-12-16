@@ -10,6 +10,7 @@ import order from "../models/order";
 import { findActivePromocode, NO_PROMOCODE } from "./promocodes";
 import { bitrixFetch } from "../utils/bitrix";
 import { isTestOrder } from "../utils/test-order";
+import { orderDealQuery } from "../utils/order-deal";
 
 export const createOrder = async (
   req: Request,
@@ -177,7 +178,12 @@ export const createOrder = async (
         const addContactResponse = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/crm.contact.add.json?FIELDS[NAME]=${newOrderSave!.owner_name}&FIELDS[PHONE][0][VALUE]=${newOrderSave!.owner_phone}`);
         const addContactsResponseJson = await addContactResponse.json();
 
-        const bitrixCreateLeadQuery = `/crm.deal.add.json?FIELDS[TITLE]=Новый заказ с сайта&FIELDS[CONTACT_ID]=${addContactsResponseJson.result}&FIELDS[COMMENTS]=${newOrderSave!._id}&FIELDS[OPPORTUNITY]=${newOrderSave!.isShipping ? newOrderSave!.discounted_price + newOrderSave!.shipping_price : newOrderSave!.discounted_price}&FIELDS[UF_CRM_1721128589]=${newOrderSave!.roistat}&FIELDS[CATEGORY_ID]=52&FIELDS[ASSIGNED_BY_ID]=${randomManagerId}`;
+        const bitrixCreateLeadQuery = `/crm.deal.add.json?${orderDealQuery({
+          order: newOrderSave!,
+          contactId: addContactsResponseJson.result,
+          managerId: randomManagerId,
+          telegram: /^@\w{3,32}$/.test(String(orderData.owner_telegram)) ? orderData.owner_telegram : "",
+        })}`;
         const b24res = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/${bitrixCreateLeadQuery}`)
         const response = await b24res.json()
         console.log('response from Bitrix24 (order creation):', response);

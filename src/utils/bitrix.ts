@@ -7,6 +7,19 @@ import { IS_PRODUCTION } from "../config";
  */
 export const BITRIX_ENABLED = IS_PRODUCTION || process.env.BITRIX_ENABLED === "1";
 
-/** `fetch` for Bitrix24 REST calls. When Bitrix is off nothing is sent and the answer is an empty result. */
-export const bitrixFetch = async (url: string): Promise<{ json: () => Promise<{ result?: unknown }> }> =>
-  BITRIX_ENABLED ? fetch(url) : { json: async () => ({}) };
+/** Address of a local Bitrix stub for the API tests (tests/orders-bitrix.api.test.ts). Ignored in production. */
+const STUB_URL = IS_PRODUCTION ? "" : process.env.BITRIX_STUB_URL ?? "";
+
+/**
+ * Bitrix24 REST call. The query of `url` goes in a POST body: the text of an order does not fit into an address.
+ * When Bitrix is off nothing is sent and the answer is an empty result.
+ */
+export const bitrixFetch = async (url: string): Promise<{ json: () => Promise<{ result?: unknown }> }> => {
+  if (!BITRIX_ENABLED && !STUB_URL) return { json: async () => ({}) };
+  const { origin, pathname, search } = new URL(url);
+  return fetch(`${STUB_URL || origin}${pathname}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: search.slice(1),
+  });
+};
