@@ -8,7 +8,7 @@ import { IReceiptItems, IOrderItem } from "types/orders";
 import { getPaymentConfirmation } from "./payment";
 import order from "../models/order";
 import { findActivePromocode, NO_PROMOCODE } from "./promocodes";
-import { bitrixFetch } from "../utils/bitrix";
+import { bitrixFetch, contactQuery } from "../utils/bitrix";
 import { isTestOrder } from "../utils/test-order";
 import { orderDealQuery } from "../utils/order-deal";
 
@@ -181,7 +181,7 @@ const createOrderDeal = async (order: TSavedOrder, managerId: number, telegram: 
 /** The deal text has the contacts too, so the deal is created even without a linked contact. */
 const addContact = async (order: TSavedOrder): Promise<unknown> => {
   try {
-    const response = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/crm.contact.add.json?FIELDS[NAME]=${order.owner_name}&FIELDS[PHONE][0][VALUE]=${order.owner_phone}`);
+    const response = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/crm.contact.add.json?${contactQuery(order.owner_name, order.owner_phone)}`);
     return (await response.json()).result;
   } catch (error) {
     logBitrixFailure(`contact of order ${order._id}`, error);

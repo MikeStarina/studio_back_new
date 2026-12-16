@@ -10,6 +10,10 @@ export const BITRIX_ENABLED = IS_PRODUCTION || process.env.BITRIX_ENABLED === "1
 /** Address of a local Bitrix stub for the API tests (tests/orders-bitrix.api.test.ts). Ignored in production. */
 const STUB_URL = IS_PRODUCTION ? "" : process.env.BITRIX_STUB_URL ?? "";
 
+/** Query of crm.contact.add. The customer's text is encoded: an "&" or "#" in the name must not cut off the phone. */
+export const contactQuery = (name: string, phone: string): string =>
+  new URLSearchParams({ "FIELDS[NAME]": name, "FIELDS[PHONE][0][VALUE]": phone }).toString();
+
 /** A hung Bitrix must not hold the customer's order: after this the call fails. */
 const TIMEOUT_MS = 10_000;
 

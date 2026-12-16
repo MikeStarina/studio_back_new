@@ -41,7 +41,10 @@ const stub = createServer((req, res) => {
 });
 
 const orders = () => mongoose.connection.db!.collection("orders");
-const cleanup = () => orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
+const cleanup = async () => {
+  await orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
+  await mongoose.connection.db!.collection("leads").deleteMany({ name: { $regex: `^${PREFIX}` } });
+};
 
 const post = (order: Record<string, unknown>) =>
   fetch(`${API_URL}/api/orders`, {
@@ -170,6 +173,23 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
     } finally {
       await promocodes.deleteOne({ name: promocode });
     }
+  });
+
+  test("call request: an & or # in the name does not cut off the phone", async () => {
+    const name = `${PREFIX} Иван & Ко #1`;
+    const res = await fetch(`${API_URL}/api/leads`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, phone: "+79215550101", roistat: "148963" }),
+    });
+
+    assert.equal(res.status, 200);
+    const [contact, deal] = calls;
+    assert.equal(contact.fields.get("FIELDS[NAME]"), name);
+    assert.equal(contact.fields.get("FIELDS[PHONE][0][VALUE]"), "+79215550101");
+    assert.equal(deal.fields.get("FIELDS[NAME]"), name);
+    assert.equal(deal.fields.get("FIELDS[COMMENTS]"), "+79215550101");
+    assert.equal(deal.fields.get("FIELDS[CATEGORY_ID]"), "52");
   });
 
   for (const mode of ["down", "html", "hang"] as const) {
