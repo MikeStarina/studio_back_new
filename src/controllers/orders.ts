@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import { orderClientTemplate } from "../template/orderClientTemplate";
-import Order from "../models/order";
+import Order, { IOrder } from "../models/order";
 import { sendMail } from "../utils/mailer";
 import { paymentRequest } from "../utils/payment";
 import ServerError from "../utils/server-error-class";
@@ -8,8 +8,9 @@ import { IReceiptItems, IOrderItem } from "types/orders";
 import { getPaymentConfirmation } from "./payment";
 import order from "../models/order";
 import { findActivePromocode, NO_PROMOCODE } from "./promocodes";
-import { bitrixFetch } from "../utils/bitrix";
+import { bitrixFetch, contactQuery } from "../utils/bitrix";
 import { isTestOrder } from "../utils/test-order";
+import { orderDealQuery } from "../utils/order-deal";
 
 export const createOrder = async (
   req: Request,
@@ -144,70 +145,75 @@ export const createOrder = async (
     };
     */
 
-    newOrder.save(async function (err, newOrderSave) {
-      if (err) {
-        return err;
-      } else {
-        //const paymentUrl = await paymentRequest(paymentData);
-        const paymentUrl ='';
+    const savedOrder = await newOrder.save();
+    const dealCreated = await createOrderDeal(
+      savedOrder,
+      randomManagerId,
+      /^@\w{3,32}$/.test(String(orderData.owner_telegram)) ? orderData.owner_telegram : "",
+    );
+    sendOrderMails(savedOrder, dealCreated);
 
-        let mailData = {
-          owner_name: newOrderSave!.owner_name,
-          owner_phone: newOrderSave!.owner_phone,
-          owner_email: newOrderSave!.owner_email,
-          isShipping: newOrderSave!.isShipping,
-          shipping_city: newOrderSave!.shipping_city,
-          shipping_point: newOrderSave!.shipping_point,
-          total_price: newOrderSave!.total_price,
-          promocode: newOrderSave!.promocode,
-          discounted_price: newOrderSave!.discounted_price,
-          shipping_price: newOrderSave!.shipping_price,
-          order_details: newOrderSave!.order_details,
-        }
-    //     let payload = `Ваш заказ на сумму ${newOrderSave.discounted_price} Р. будет выполнен после оплаты.
-    // Дублируем ссылку на оплату на всякий случай: ${paymentUrl}`;
-
-        // await sendMail({
-        //   to: newOrderSave.owner_email,
-        //   subject: `PNHD STUDIO | Заказ создан и ожидает оплаты`,
-        //   payload,
-        // });
-       
-
-        const addContactResponse = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/crm.contact.add.json?FIELDS[NAME]=${newOrderSave!.owner_name}&FIELDS[PHONE][0][VALUE]=${newOrderSave!.owner_phone}`);
-        const addContactsResponseJson = await addContactResponse.json();
-
-        const bitrixCreateLeadQuery = `/crm.deal.add.json?FIELDS[TITLE]=Новый заказ с сайта&FIELDS[CONTACT_ID]=${addContactsResponseJson.result}&FIELDS[COMMENTS]=${newOrderSave!._id}&FIELDS[OPPORTUNITY]=${newOrderSave!.isShipping ? newOrderSave!.discounted_price + newOrderSave!.shipping_price : newOrderSave!.discounted_price}&FIELDS[UF_CRM_1721128589]=${newOrderSave!.roistat}&FIELDS[CATEGORY_ID]=52&FIELDS[ASSIGNED_BY_ID]=${randomManagerId}`;
-        const b24res = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/${bitrixCreateLeadQuery}`)
-        const response = await b24res.json()
-        console.log('response from Bitrix24 (order creation):', response);
-
-        const userMailData = {
-          to: newOrderSave!.owner_email,
-          subject: 'Пинхэд Студия | Заказ создан',
-          payload: 'Скоро пришлём ссылку на оплату',
-          html: await orderClientTemplate(mailData),
-        };
-        const staffMailData = {
-          to: 'studio@pnhd.ru',
-          subject: `Заказ №${newOrderSave!._id} ожидает оплаты` ,
-          payload: '',
-          html: orderClientTemplate(mailData, {
-            title: 'Новый заказ с сайта',
-            lead: `Заказ №${newOrderSave!._id} создан и ожидает оплаты.`,
-          }),
-        };
-
-        // Заказ уже сохранён: сбой почты не должен ронять ответ и процесс.
-        sendMail(userMailData).catch((error) => console.error('order mail to client failed:', error));
-        sendMail(staffMailData).catch((error) => console.error('order mail to staff failed:', error));
-
-        return res.send({ paymentUrl, id: newOrderSave._id });
-      }
-    });
+    //const paymentUrl = await paymentRequest(paymentData);
+    return res.send({ paymentUrl: '', id: savedOrder._id });
   } catch {
     next(ServerError.error400());
     // next(e.message);
+  }
+};
+
+type TSavedOrder = IOrder & { _id: unknown };
+
+/** The order is already saved: a Bitrix failure is logged and reported to the staff, the customer still gets an answer. */
+const createOrderDeal = async (order: TSavedOrder, managerId: number, telegram: string): Promise<boolean> => {
+  try {
+    const contactId = await addContact(order);
+    const dealQuery = orderDealQuery({ order, contactId, managerId, telegram });
+    const dealResponse = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9//crm.deal.add.json?${dealQuery}`);
+    const response = await dealResponse.json();
+    console.log('response from Bitrix24 (order creation):', response);
+    return Boolean(response.result);
+  } catch (error) {
+    logBitrixFailure(`deal of order ${order._id}`, error);
+    return false;
+  }
+};
+
+/** The deal text has the contacts too, so the deal is created even without a linked contact. */
+const addContact = async (order: TSavedOrder): Promise<unknown> => {
+  try {
+    const response = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/crm.contact.add.json?${contactQuery(order.owner_name, order.owner_phone)}`);
+    return (await response.json()).result;
+  } catch (error) {
+    logBitrixFailure(`contact of order ${order._id}`, error);
+    return undefined;
+  }
+};
+
+/** The message of a fetch error has the webhook address with its key: only the kind of the failure is logged. */
+const logBitrixFailure = (what: string, error: unknown) => {
+  const { name, type, code } = error as { name?: string; type?: string; code?: string };
+  console.error(`Bitrix24 failed, ${what}:`, [name, type, code].filter(Boolean).join(" "));
+};
+
+const sendOrderMails = (order: TSavedOrder, dealCreated: boolean) => {
+  try {
+    sendMail({
+      to: order.owner_email,
+      subject: 'Пинхэд Студия | Заказ создан',
+      payload: 'Скоро пришлём ссылку на оплату',
+      html: orderClientTemplate(order),
+    }).catch((error) => console.error('order mail to client failed:', error));
+    sendMail({
+      to: 'studio@pnhd.ru',
+      subject: `Заказ №${order._id} ожидает оплаты${dealCreated ? '' : ', проверьте сделку в Битриксе'}`,
+      payload: '',
+      html: orderClientTemplate(order, {
+        title: 'Новый заказ с сайта',
+        lead: `Заказ №${order._id} создан и ожидает оплаты.${dealCreated ? '' : ' Битрикс не подтвердил сделку: проверьте, есть\u00A0ли она, и\u00A0если нет, заведите вручную.'}`,
+      }),
+    }).catch((error) => console.error('order mail to staff failed:', error));
+  } catch (error) {
+    console.error('order mail template failed:', error);
   }
 };
 
