@@ -2,7 +2,10 @@
  * HTTP tests for the Bitrix24 deal of a catalog cart order (POST /api/orders). Bitrix itself is a stub in this file:
  * start the API with the same BITRIX_STUB_URL. Never point them at production: they create and delete orders.
  *
- *   BITRIX_STUB_URL=http://127.0.0.1:8190 API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27117 npm run test:api
+ *   BITRIX_STUB_URL=http://127.0.0.1:8190 API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27117 \
+ *     node --require ts-node/register/transpile-only --test tests/orders-bitrix.api.test.ts
+ *
+ * Only this file: the stub lives here, for the other tests Bitrix must be off (no BITRIX_STUB_URL).
  */
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,6 +22,9 @@ if (!API_URL || !DBURL || /pnhd\.ru/.test(API_URL)) {
   throw new Error("Set API_URL and DBURL to a local API and its test database");
 }
 
+/** How the stub answers: as Bitrix does, with a dropped connection, with a page instead of JSON, or never. */
+let stubMode: "ok" | "down" | "html" | "hang" = "ok";
+
 const calls: Array<{ method: string; fields: URLSearchParams }> = [];
 const stub = createServer((req, res) => {
   let body = "";
@@ -26,16 +32,22 @@ const stub = createServer((req, res) => {
   req.on("end", () => {
     const method = /([a-z.]+)\.json$/.exec(new URL(req.url ?? "", STUB_URL).pathname)?.[1] ?? "";
     calls.push({ method, fields: new URLSearchParams(body) });
+    if (stubMode === "down") return void req.socket.destroy();
+    if (stubMode === "hang") return;
+    if (stubMode === "html") return void res.end("<html>502 Bad Gateway</html>");
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ result: 501 }));
   });
 });
 
 const orders = () => mongoose.connection.db!.collection("orders");
-const cleanup = () => orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
+const cleanup = async () => {
+  await orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
+  await mongoose.connection.db!.collection("leads").deleteMany({ name: { $regex: `^${PREFIX}` } });
+};
 
-const create = async (order: Record<string, unknown>) => {
-  const res = await fetch(`${API_URL}/api/orders`, {
+const post = (order: Record<string, unknown>) =>
+  fetch(`${API_URL}/api/orders`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -48,6 +60,9 @@ const create = async (order: Record<string, unknown>) => {
       ...order,
     }),
   });
+
+const create = async (order: Record<string, unknown>) => {
+  const res = await post(order);
   assert.equal(res.status, 200);
   const { id } = (await res.json()) as { id: string };
   const deal = calls.find((call) => call.method === "crm.deal.add");
@@ -64,10 +79,14 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
     await mongoose.connect(DBURL, { dbName: "studio" });
     await cleanup();
   });
-  beforeEach(() => void calls.splice(0));
+  beforeEach(() => {
+    calls.splice(0);
+    stubMode = "ok";
+  });
   after(async () => {
     await cleanup();
     await mongoose.disconnect();
+    stub.closeAllConnections();
     stub.close();
   });
 
@@ -155,4 +174,39 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
       await promocodes.deleteOne({ name: promocode });
     }
   });
+
+  test("call request: an & or # in the name does not cut off the phone", async () => {
+    const name = `${PREFIX} Иван & Ко #1`;
+    const res = await fetch(`${API_URL}/api/leads`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, phone: "+79215550101", roistat: "148963" }),
+    });
+
+    assert.equal(res.status, 200);
+    const [contact, deal] = calls;
+    assert.equal(contact.fields.get("FIELDS[NAME]"), name);
+    assert.equal(contact.fields.get("FIELDS[PHONE][0][VALUE]"), "+79215550101");
+    assert.equal(deal.fields.get("FIELDS[NAME]"), name);
+    assert.equal(deal.fields.get("FIELDS[COMMENTS]"), "+79215550101");
+    assert.equal(deal.fields.get("FIELDS[CATEGORY_ID]"), "52");
+  });
+
+  for (const mode of ["down", "html", "hang"] as const) {
+    test(`Bitrix failure (${mode}): the order is saved once and the customer gets an answer`, { timeout: 40_000 }, async () => {
+      stubMode = mode;
+      const owner_name = `${PREFIX} ${mode}`;
+      const res = await post({
+        owner_name,
+        order_total_price: 1200,
+        order_discounted_price: 1200,
+        items: [{ name: "Шоппер", color: "белый", qtyAll: 1, item_price: 1200, printPrice: 0, qty: [{ name: "ONE SIZE", qty: 5, userQty: 1 }] }],
+      });
+
+      assert.equal(res.status, 200);
+      const { id } = (await res.json()) as { id: string };
+      const saved = await orders().find({ owner_name }).toArray();
+      assert.deepEqual(saved.map((order) => String(order._id)), [id]);
+    });
+  }
 });
