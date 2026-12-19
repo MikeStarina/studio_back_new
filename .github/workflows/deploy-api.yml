@@ -65,6 +65,8 @@ jobs:
           ORDERS_INGEST_TOKEN: ${{ secrets.ORDERS_INGEST_TOKEN }}
           ORDER_RETENTION_DAYS: ${{ vars.ORDER_RETENTION_DAYS }}
           PAYMENT_AUTH: ${{ secrets.PAYMENT_AUTH }}
+          BITRIX_WEBHOOK_URL: ${{ secrets.BITRIX_WEBHOOK_URL }}
+          BITRIX_PAYMENT_WEBHOOK_URL: ${{ secrets.BITRIX_PAYMENT_WEBHOOK_URL }}
           CDEK_AUTH_URL: ${{ vars.CDEK_AUTH_URL }}
           CDEK_CLIENT_ID: ${{ secrets.CDEK_CLIENT_ID }}
           CDEK_CLIENT_SECRET: ${{ secrets.CDEK_CLIENT_SECRET }}
@@ -113,6 +115,8 @@ jobs:
             echo "ORDERS_INGEST_TOKEN=${ORDERS_INGEST_TOKEN}"
             echo "ORDER_RETENTION_DAYS=${ORDER_RETENTION_DAYS:-365}"
             echo "PAYMENT_AUTH=${PAYMENT_AUTH}"
+            echo "BITRIX_WEBHOOK_URL=${BITRIX_WEBHOOK_URL}"
+            echo "BITRIX_PAYMENT_WEBHOOK_URL=${BITRIX_PAYMENT_WEBHOOK_URL}"
             echo "CDEK_AUTH_URL=${CDEK_AUTH_URL}"
             echo "CDEK_CLIENT_ID=${CDEK_CLIENT_ID}"
             echo "CDEK_CLIENT_SECRET=${CDEK_CLIENT_SECRET}"

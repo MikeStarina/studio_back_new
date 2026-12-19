@@ -14,20 +14,32 @@ const STUB_URL = IS_PRODUCTION ? "" : process.env.BITRIX_STUB_URL ?? "";
 export const contactQuery = (name: string, phone: string): string =>
   new URLSearchParams({ "FIELDS[NAME]": name, "FIELDS[PHONE][0][VALUE]": phone }).toString();
 
+/**
+ * Inbound webhook addresses, e.g. https://pinhead.bitrix24.ru/rest/<user>/<key>. They carry the key:
+ * only in the environment, never in the code or the logs.
+ */
+export const BITRIX_WEBHOOK_URL = (process.env.BITRIX_WEBHOOK_URL ?? "").replace(/\/+$/, "");
+export const BITRIX_PAYMENT_WEBHOOK_URL = (process.env.BITRIX_PAYMENT_WEBHOOK_URL ?? "").replace(/\/+$/, "");
+
 /** A hung Bitrix must not hold the customer's order: after this the call fails. */
 const TIMEOUT_MS = 10_000;
 
 /**
- * Bitrix24 REST call. The query of `url` goes in a POST body: the text of an order does not fit into an address.
- * When Bitrix is off nothing is sent and the answer is an empty result.
+ * Bitrix24 REST call: `method` like crm.deal.add, `query` its parameters. They go in a POST body:
+ * the text of an order does not fit into an address. When Bitrix is off nothing is sent and the answer is empty.
  */
-export const bitrixFetch = async (url: string): Promise<{ json: () => Promise<{ result?: unknown }> }> => {
+export const bitrixFetch = async (
+  method: string,
+  query: string,
+  webhook = BITRIX_WEBHOOK_URL
+): Promise<{ json: () => Promise<{ result?: unknown }> }> => {
   if (!BITRIX_ENABLED && !STUB_URL) return { json: async () => ({}) };
-  const { origin, pathname, search } = new URL(url);
-  return fetch(`${STUB_URL || origin}${pathname}`, {
+  if (!webhook && !STUB_URL) throw new Error("Bitrix24 webhook address is not set");
+  const base = STUB_URL ? `${STUB_URL}/rest` : webhook;
+  return fetch(`${base}/${method}.json`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: search.slice(1),
+    body: query,
     timeout: TIMEOUT_MS,
   });
 };
