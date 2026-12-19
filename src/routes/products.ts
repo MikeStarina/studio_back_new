@@ -2,6 +2,7 @@ import { Router } from "express";
 import fileUpload from "express-fileupload";
 import {
   getProducts,
+  getAdminProducts,
   getProductById,
   createProduct,
   updateProduct,
@@ -24,6 +25,7 @@ const adminOnly = [authMiddleware, requireRole("admin")];
 router.get("/", getProducts);
 router.post("/", ...adminOnly, createProduct);
 // Must stay above "/:id".
+router.get("/admin", ...adminOnly, getAdminProducts);
 router.get("/stock.csv", ...adminOnly, exportStockCsv);
 router.post("/stock-import", ...adminOnly, validatorStockImport, importStock);
 router.get("/:id", ...adminOnly, getProductById);

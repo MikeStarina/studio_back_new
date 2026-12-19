@@ -5,6 +5,7 @@ import { readFile } from "fs/promises";
 import { UploadedFile } from "express-fileupload";
 import product from "../models/product";
 import ServerError from "../utils/server-error-class";
+import { sortSizes } from "../utils/size-order";
 import {
   getProductPhotosPrefix,
   uploadProductPhotoObject,
@@ -43,6 +44,12 @@ const normalizeProductBody = (body: Record<string, unknown>) => {
   }
   if ("order" in next) {
     next.order = Number(next.order) || 0;
+  }
+  if (Array.isArray(next.sizes)) {
+    next.sizes = sortSizes(next.sizes);
+  }
+  if ("isVisible" in next) {
+    next.isVisible = next.isVisible !== false;
   }
   return next;
 };
@@ -105,8 +112,22 @@ export const getProducts = async (
   );
   try {
     const products = await product
-      .find(filter)
+      .find({ ...filter, isVisible: { $ne: false } })
       .sort({ order: 1, createdAt: 1 });
+    return res.status(200).send({ data: products });
+  } catch {
+    return next(ServerError.error500());
+  }
+};
+
+/** Admin list: hidden products included. */
+export const getAdminProducts = async (
+  _req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const products = await product.find({}).sort({ order: 1, createdAt: 1 });
     return res.status(200).send({ data: products });
   } catch {
     return next(ServerError.error500());

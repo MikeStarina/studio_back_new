@@ -60,7 +60,7 @@ export const getProductsYmlFeed = async (
 
     const generatedAt = new Date();
     const [products, categories] = await Promise.all([
-      product.find({}).lean(),
+      product.find({ isVisible: { $ne: false } }).lean(),
       category.find({}).sort({ order: 1 }).lean(),
     ]);
 
