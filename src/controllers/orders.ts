@@ -168,7 +168,7 @@ const createOrderDeal = async (order: TSavedOrder, managerId: number, telegram: 
   try {
     const contactId = await addContact(order);
     const dealQuery = orderDealQuery({ order, contactId, managerId, telegram });
-    const dealResponse = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9//crm.deal.add.json?${dealQuery}`);
+    const dealResponse = await bitrixFetch("crm.deal.add", dealQuery);
     const response = await dealResponse.json();
     console.log('response from Bitrix24 (order creation):', response);
     return Boolean(response.result);
@@ -181,7 +181,7 @@ const createOrderDeal = async (order: TSavedOrder, managerId: number, telegram: 
 /** The deal text has the contacts too, so the deal is created even without a linked contact. */
 const addContact = async (order: TSavedOrder): Promise<unknown> => {
   try {
-    const response = await bitrixFetch(`https://pinhead.bitrix24.ru/rest/5208/fuj30g3c9alz0nv9/crm.contact.add.json?${contactQuery(order.owner_name, order.owner_phone)}`);
+    const response = await bitrixFetch("crm.contact.add", contactQuery(order.owner_name, order.owner_phone));
     return (await response.json()).result;
   } catch (error) {
     logBitrixFailure(`contact of order ${order._id}`, error);
