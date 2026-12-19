@@ -69,7 +69,7 @@ const run = async () => {
 
   const point = {
     code: "SPB123",
-    name: "На Коломяжском",
+    name: "SPB123, Санкт-Петербург, Коломяжский пр.",
     location: { city: "Санкт-Петербург", address: "Коломяжский пр., 15к2" },
   };
   const base = {

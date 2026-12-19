@@ -145,7 +145,7 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
         isShipping: true,
         shipping_price: 350,
         shipping_city: { city: "Казань" },
-        shipping_point: { code: "KZN5", name: "На Баумана", location: { address: "ул. Баумана, 1" } },
+        shipping_point: { code: "KZN5", name: "KZN5, Казань, ул. Баумана", location: { address: "ул. Баумана, 1" } },
         items: [
           {
             name: "Худи", color: "чёрный", qtyAll: 1, item_price: 3800, printPrice: 800,
@@ -169,7 +169,7 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
         "<b>Итого: 2 шт, 4 850 ₽</b>", `Промокод ${promocode}: 4 500 ₽ вместо 5 000 ₽`, "Доставка: 350 ₽",
       ].join("<br>")), text);
       assert.ok(text.includes(`${PREFIX} &lt;b&gt;&amp;Пётр`), text);
-      assert.ok(text.includes("Получение: доставка, Казань, пункт СДЭК KZN5: На Баумана, ул. Баумана, 1"), text);
+      assert.ok(text.includes("Получение: доставка, Казань, пункт СДЭК KZN5, ул. Баумана, 1<br>"), text);
     } finally {
       await promocodes.deleteOne({ name: promocode });
     }
