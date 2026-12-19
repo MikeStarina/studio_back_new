@@ -20,6 +20,7 @@ interface IProduct {
   tags: mongoose.Types.ObjectId[];
   isSale: boolean;
   isForPrinting: boolean;
+  isVisible: boolean;
   image_url: String;
   galleryPhotos: String[];
   photos: String[];
@@ -97,6 +98,11 @@ const productSchema = new mongoose.Schema<IProduct>({
     default: false,
   },
   isForPrinting: {
+    type: Boolean,
+    default: true,
+  },
+  // Hidden products stay in the admin but are not served to the public catalog.
+  isVisible: {
     type: Boolean,
     default: true,
   },
