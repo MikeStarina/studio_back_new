@@ -109,7 +109,12 @@ export const orderClientTemplate = (data: IMailOrderdata, staff?: TStaffNote) =>
   const paidShipping = isShipping && promocode?.mechanic !== "freeShipping";
   const shipping_price = Number(data.shipping_price) || 0;
   const address = isShipping
-    ? [shipping_city?.city, shipping_point?.name, shipping_point?.location?.address].filter(Boolean).map(esc).join(", ")
+    ? [
+      shipping_city?.city,
+      shipping_point?.code && `пункт СДЭК ${shipping_point.code}`,
+      // The point name is "code, city, street": only when there is no address.
+      shipping_point?.location?.address || shipping_point?.name,
+    ].filter(Boolean).map(esc).join(", ")
     : "";
 
   const body = `
