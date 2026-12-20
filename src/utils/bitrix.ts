@@ -19,7 +19,6 @@ export const contactQuery = (name: string, phone: string): string =>
  * only in the environment, never in the code or the logs.
  */
 export const BITRIX_WEBHOOK_URL = (process.env.BITRIX_WEBHOOK_URL ?? "").replace(/\/+$/, "");
-export const BITRIX_PAYMENT_WEBHOOK_URL = (process.env.BITRIX_PAYMENT_WEBHOOK_URL ?? "").replace(/\/+$/, "");
 
 /** A hung Bitrix must not hold the customer's order: after this the call fails. */
 const TIMEOUT_MS = 10_000;

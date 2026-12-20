@@ -2,11 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import { orderClientTemplate } from "../template/orderClientTemplate";
 import Order, { IOrder } from "../models/order";
 import { sendMail } from "../utils/mailer";
-import { paymentRequest } from "../utils/payment";
 import ServerError from "../utils/server-error-class";
-import { IReceiptItems, IOrderItem } from "types/orders";
-import { getPaymentConfirmation } from "./payment";
-import order from "../models/order";
 import { findActivePromocode, NO_PROMOCODE } from "./promocodes";
 import { bitrixFetch, contactQuery } from "../utils/bitrix";
 import { isTestOrder } from "../utils/test-order";
@@ -60,91 +56,8 @@ export const createOrder = async (
     ...(orderNumber ? { order_number: orderNumber } : {}),
   };
 
-  let printingService = false;
-  const freeShipping =
-    data.promocode.mechanic === "freeShipping" ? true : false;
-
   try {
-    let newOrder;
-    newOrder = await new Order(data);
-
-    const receiptItems: IReceiptItems[] = [];
-
-    let allPrintPrice = 0;
-    orderData.items.forEach((item: IOrderItem) => {
-      if (item.printPrice > 0) {
-        printingService = true;
-      }
-      let newReceiptItem = {
-        description: printingService ? item.name + " c печатью" : item.name,
-        quantity: item.qtyAll,
-        amount: {
-          value: (item.item_price - item.printPrice) / item.qtyAll,
-          currency: "RUB",
-        },
-        vat_code: "2",
-        payment_mode: "full_prepayment",
-        payment_subject: "commodity",
-      };
-
-      allPrintPrice += item.printPrice;
-      receiptItems.push(newReceiptItem);
-    });
-
-    if (printingService) {
-      receiptItems.push({
-        description: "Услуги печати",
-        quantity: 1,
-        amount: {
-          value: allPrintPrice,
-          currency: "RUB",
-        },
-        vat_code: "2",
-        payment_mode: "full_prepayment",
-        payment_subject: "commodity",
-      });
-    }
-
-    if (data.isShipping) {
-        receiptItems.push({
-          description: "Доставка СДЕК",
-          quantity: 1,
-          amount: {
-            value: data.shipping_price,
-            currency: "RUB",
-          },
-          vat_code: "2",
-          payment_mode: "full_prepayment",
-          payment_subject: "commodity",
-        });
-
-    }
-    /*
-    const paymentData = {
-      amount: {
-        value:  newOrder.isShipping ? newOrder.discounted_price + newOrder.shipping_price : newOrder.discounted_price,
-        currency: "RUB",
-      },
-      confirmation: {
-        type: "redirect",
-        return_url: process.env.FRONTEND_URL || "https://studio.pnhd.ru",
-      },
-      receipt: {
-        customer: {
-          full_name: newOrder.owner_name,
-          phone: newOrder.owner_phone,
-          email: newOrder.owner_email,
-        },
-        items: receiptItems,
-      },
-      description: newOrder._id.toString(),
-      capture: true,
-      metadata: {
-        id: newOrder._id.toString(),
-      },
-    };
-    */
-
+    const newOrder = new Order(data);
     const savedOrder = await newOrder.save();
     const dealCreated = await createOrderDeal(
       savedOrder,
@@ -153,7 +66,6 @@ export const createOrder = async (
     );
     sendOrderMails(savedOrder, dealCreated);
 
-    //const paymentUrl = await paymentRequest(paymentData);
     return res.send({ paymentUrl: '', id: savedOrder._id });
   } catch {
     next(ServerError.error400());
