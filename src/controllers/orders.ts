@@ -7,6 +7,7 @@ import { findActivePromocode, NO_PROMOCODE } from "./promocodes";
 import { bitrixFetch, contactQuery } from "../utils/bitrix";
 import { isTestOrder } from "../utils/test-order";
 import { orderDealQuery } from "../utils/order-deal";
+import { paymentEnabled } from "./payments";
 
 export const createOrder = async (
   req: Request,
@@ -112,7 +113,10 @@ const sendOrderMails = (order: TSavedOrder, dealCreated: boolean) => {
     sendMail({
       to: order.owner_email,
       subject: 'Пинхэд Студия | Заказ создан',
-      payload: 'Скоро пришлём ссылку на оплату',
+      // With payment on, the site sends the client to the bank right after checkout; the /pay link does not exist yet when this mail goes.
+      payload: paymentEnabled()
+        ? 'Заказ создан, осталось оплатить. Оплата через СБП открывается сразу после оформления. Если не получилось, пришлём ссылку на оплату.'
+        : 'Скоро пришлём ссылку на оплату',
       html: orderClientTemplate(order),
     }).catch((error) => console.error('order mail to client failed:', error));
     sendMail({

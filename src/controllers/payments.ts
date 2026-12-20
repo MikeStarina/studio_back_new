@@ -17,7 +17,7 @@ import { sendMail } from "../utils/mailer";
 const TAXATION = process.env.TBANK_TAXATION ?? "";
 const VAT = process.env.TBANK_VAT ?? "";
 const FFD_12 = (process.env.TBANK_FFD ?? "1.2") === "1.2";
-const paymentEnabled = () => process.env.PAYMENT_ENABLED === "1" && tbankConfigured() && Boolean(TAXATION && VAT);
+export const paymentEnabled = () => process.env.PAYMENT_ENABLED === "1" && tbankConfigured() && Boolean(TAXATION && VAT);
 
 /** How long the payment link lives; a new one is made by "pay again". */
 const LINK_HOURS = 24;
