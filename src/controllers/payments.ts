@@ -11,7 +11,7 @@ import { bitrixFetch } from "../utils/bitrix";
 import { sendMail } from "../utils/mailer";
 
 /**
- * Online payment of site orders: T-Bank acquiring, SBP only (private ADR 0002).
+ * Online payment of site orders: T-Bank acquiring, SBP only.
  * Off until PAYMENT_ENABLED=1 and the terminal keys, taxation and VAT are set: orders are then taken as before.
  */
 const TAXATION = process.env.TBANK_TAXATION ?? "";

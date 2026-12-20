@@ -141,7 +141,7 @@ export interface IOrder {
     }
   ];
   isPayed: boolean;
-  /** Online payment (private ADR 0002): none, manual (billed by the manager), awaiting, paid, failed, expired, canceled, refunded, partially_refunded. */
+  /** Online payment: none, manual (billed by the manager), awaiting, paid, failed, expired, canceled, refunded, partially_refunded. */
   payment_status?: string;
   payment_id?: mongoose.Types.ObjectId;
   paid_at?: Date;
