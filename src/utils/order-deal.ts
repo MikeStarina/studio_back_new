@@ -79,9 +79,10 @@ const promocodeLine = ({ promocode, discounted_price, total_price }: IOrder): st
     : `Промокод ${promocode.name}: ${rub(discounted_price)} вместо ${rub(total_price)}`;
 };
 
+// A CDEK point name is "code, city, street" and repeats the line: used only without an address.
 const deliveryText = ({ shipping_city, shipping_point }: IOrder): string => [
   "доставка",
   shipping_city?.city,
-  shipping_point?.code && `пункт СДЭК ${shipping_point.code}: ${shipping_point.name}`,
-  shipping_point?.location?.address,
+  shipping_point?.code && `пункт СДЭК ${shipping_point.code}`,
+  shipping_point?.location?.address || shipping_point?.name,
 ].filter(Boolean).join(", ");
