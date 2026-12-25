@@ -8,8 +8,10 @@ export const utmDealFields = (utm: unknown): Record<string, string> => {
   const tags = (typeof utm === "object" && utm !== null ? utm : {}) as Record<string, unknown>;
   return Object.fromEntries(
     KEYS.flatMap((key) => {
-      const value = tags[key];
-      return typeof value === "string" && value.trim() ? [[`UTM_${key.toUpperCase()}`, value.trim().slice(0, 200)]] : [];
+      const tag = tags[key];
+      // Half of an emoji left by the cut breaks encodeURIComponent, and with it the whole deal.
+      const value = typeof tag === "string" ? tag.trim().slice(0, 200).replace(/\p{Surrogate}/gu, "") : "";
+      return value ? [[`UTM_${key.toUpperCase()}`, value]] : [];
     }),
   );
 };

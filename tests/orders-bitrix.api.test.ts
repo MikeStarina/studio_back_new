@@ -192,6 +192,19 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
     assert.equal(deal("UTM_OTHER"), null);
   });
 
+  test("a long ad tag cut in the middle of an emoji does not cost the deal", async () => {
+    const { deal } = await create({
+      owner_name: `${PREFIX} Эмодзи`,
+      order_total_price: 1200,
+      order_discounted_price: 1200,
+      utm: { source: "vk", campaign: `${"a".repeat(199)}🎄 зима` },
+      items: [{ name: "Шоппер", color: "белый", qtyAll: 1, item_price: 1200, printPrice: 0, qty: [{ name: "ONE SIZE", qty: 5, userQty: 1 }] }],
+    });
+
+    assert.equal(deal("UTM_SOURCE"), "vk");
+    assert.equal(deal("UTM_CAMPAIGN"), "a".repeat(199));
+  });
+
   test("ad tags of the visit are in the deal of a call request", async () => {
     const res = await fetch(`${API_URL}/api/leads`, {
       method: "POST",
