@@ -175,6 +175,40 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
     }
   });
 
+  test("ad tags of the visit are in the deal of an order; a missing or malformed one is skipped", async () => {
+    const { deal } = await create({
+      owner_name: `${PREFIX} Метки`,
+      order_total_price: 1200,
+      order_discounted_price: 1200,
+      utm: { source: "yandex", medium: "cpc", campaign: "Зима & худи", term: 5, other: "x" },
+      items: [{ name: "Шоппер", color: "белый", qtyAll: 1, item_price: 1200, printPrice: 0, qty: [{ name: "ONE SIZE", qty: 5, userQty: 1 }] }],
+    });
+
+    assert.equal(deal("UTM_SOURCE"), "yandex");
+    assert.equal(deal("UTM_MEDIUM"), "cpc");
+    assert.equal(deal("UTM_CAMPAIGN"), "Зима & худи");
+    assert.equal(deal("UTM_CONTENT"), null);
+    assert.equal(deal("UTM_TERM"), null);
+    assert.equal(deal("UTM_OTHER"), null);
+  });
+
+  test("ad tags of the visit are in the deal of a call request", async () => {
+    const res = await fetch(`${API_URL}/api/leads`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: `${PREFIX} Метки`, phone: "+79215550101", roistat: "148963",
+        utm: { source: "vk", campaign: "Зима & худи" },
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const deal = calls.find((call) => call.method === "crm.deal.add");
+    assert.equal(deal?.fields.get("FIELDS[UTM_SOURCE]"), "vk");
+    assert.equal(deal?.fields.get("FIELDS[UTM_CAMPAIGN]"), "Зима & худи");
+    assert.equal(deal?.fields.get("FIELDS[UTM_MEDIUM]"), null);
+  });
+
   test("call request: an & or # in the name does not cut off the phone", async () => {
     const name = `${PREFIX} Иван & Ко #1`;
     const res = await fetch(`${API_URL}/api/leads`, {
