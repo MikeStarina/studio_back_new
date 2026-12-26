@@ -150,6 +150,7 @@ export const createOrder = async (
       savedOrder,
       randomManagerId,
       /^@\w{3,32}$/.test(String(orderData.owner_telegram)) ? orderData.owner_telegram : "",
+      orderData.utm,
     );
     sendOrderMails(savedOrder, dealCreated);
 
@@ -164,10 +165,10 @@ export const createOrder = async (
 type TSavedOrder = IOrder & { _id: unknown };
 
 /** The order is already saved: a Bitrix failure is logged and reported to the staff, the customer still gets an answer. */
-const createOrderDeal = async (order: TSavedOrder, managerId: number, telegram: string): Promise<boolean> => {
+const createOrderDeal = async (order: TSavedOrder, managerId: number, telegram: string, utm: unknown): Promise<boolean> => {
   try {
     const contactId = await addContact(order);
-    const dealQuery = orderDealQuery({ order, contactId, managerId, telegram });
+    const dealQuery = orderDealQuery({ order, contactId, managerId, telegram, utm });
     const dealResponse = await bitrixFetch("crm.deal.add", dealQuery);
     const response = await dealResponse.json();
     console.log('response from Bitrix24 (order creation):', response);

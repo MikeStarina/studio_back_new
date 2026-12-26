@@ -5,6 +5,8 @@ export const validatorLead = celebrate({
     name: Joi.string().min(2).max(30),
     phone: Joi.string().min(2).max(12),
     roistat: Joi.string(),
+    // Checked where it is used (utils/utm.ts): a bad ad tag must not reject the call request.
+    utm: Joi.any(),
   }),
 });
 

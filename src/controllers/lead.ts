@@ -5,13 +5,14 @@ import { sendMail } from "../utils/mailer";
 import { getCdekToken } from "../utils/cdek-token";
 import fetch from "node-fetch";
 import { bitrixFetch, contactQuery } from "../utils/bitrix";
+import { utmDealFields } from "../utils/utm";
 
 export const createLead = async (
   req: Request,
   res: Response,
   next: NextFunction
 ) => {
-  const { name, phone, roistat } = await req.body;
+  const { name, phone, roistat, utm } = await req.body;
   const managerIds = [11750, 12254, 12044, 11746, 11892, 14544];
   const randomManagerId = managerIds[Math.floor(Math.random() * managerIds.length)];
   try {
@@ -26,6 +27,7 @@ export const createLead = async (
       "FIELDS[CONTACT_ID]": String(addContactsResponseJson.result),
       "FIELDS[COMMENTS]": phone,
       "FIELDS[UF_CRM_1721128589]": String(roistat),
+      ...Object.fromEntries(Object.entries(utmDealFields(utm)).map(([field, value]) => [`FIELDS[${field}]`, value])),
       "FIELDS[CATEGORY_ID]": "52",
       "FIELDS[ASSIGNED_BY_ID]": String(randomManagerId),
     }).toString();

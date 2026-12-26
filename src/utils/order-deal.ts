@@ -1,5 +1,6 @@
 import type { IOrder } from "../models/order";
 import { esc } from "../template/emailLayout";
+import { utmDealFields } from "./utm";
 
 /** Fields of the Studio funnel deal. The site server fills the same ones for constructor orders. */
 const CRM = {
@@ -10,10 +11,10 @@ const CRM = {
   category: "52",
 };
 
-type Deal = { order: IOrder & { _id: unknown }; contactId: unknown; managerId: number; telegram: string };
+type Deal = { order: IOrder & { _id: unknown }; contactId: unknown; managerId: number; telegram: string; utm: unknown };
 
 /** Query of crm.deal.add for a catalog cart order: everything the manager needs is in the deal, not only in the admin. */
-export const orderDealQuery = ({ order, contactId, managerId, telegram }: Deal): string => {
+export const orderDealQuery = ({ order, contactId, managerId, telegram, utm }: Deal): string => {
   const fields: Record<string, string> = {
     TITLE: `Новый заказ с сайта${order.order_number ? ` № ${order.order_number}` : ""}`,
     ...(contactId ? { CONTACT_ID: String(contactId) } : {}),
@@ -21,6 +22,7 @@ export const orderDealQuery = ({ order, contactId, managerId, telegram }: Deal):
     OPPORTUNITY: String(orderSum(order)),
     ...(order.order_number ? { [CRM.orderNumber]: order.order_number } : {}),
     [CRM.roistatVisit]: String(order.roistat ?? ""),
+    ...utmDealFields(utm),
     [CRM.project.field]: CRM.project.studio,
     [CRM.page.field]: CRM.page.cart,
     CATEGORY_ID: CRM.category,
