@@ -141,6 +141,11 @@ export interface IOrder {
     }
   ];
   isPayed: boolean;
+  /** Online payment: none, manual (billed by the manager), awaiting, paid, failed, expired, canceled, refunded, partially_refunded. */
+  payment_status?: string;
+  payment_id?: mongoose.Types.ObjectId;
+  paid_at?: Date;
+  paid_amount?: number;
   roistat: string;
   isTest?: boolean;
   source?: string;
@@ -295,6 +300,10 @@ const orderSchema = new mongoose.Schema<IOrder>({
   ],
   shipping_price: {type: Number},
   isPayed: { type: Boolean, default: false },
+  payment_status: { type: String, default: "none" },
+  payment_id: { type: mongoose.Schema.Types.ObjectId, ref: "payment" },
+  paid_at: { type: Date },
+  paid_amount: { type: Number },
   order_status: { type: String, default: "created" },
   createdAt: { type: Date, default: Date.now },
   comment: { type: String },
