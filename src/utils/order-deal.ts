@@ -31,7 +31,9 @@ export const orderDealQuery = ({ order, contactId, managerId, telegram, utm }: D
   return Object.entries(fields).map(([name, value]) => `FIELDS[${name}]=${encodeURIComponent(value)}`).join("&");
 };
 
-const orderSum = (order: IOrder) => order.discounted_price + (order.isShipping ? order.shipping_price : 0);
+const orderSum = (order: IOrder) => order.discounted_price + (order.isShipping ? order.shipping_price ?? 0 : 0);
+
+const priceUnknown = (order: IOrder) => order.isShipping && order.shipping_price === null;
 
 const rub = (n: number) => `${(Number(n) || 0).toLocaleString("ru-RU")} ₽`;
 
@@ -48,8 +50,8 @@ const dealText = (order: IOrder & { _id: unknown }, telegram: string): string =>
       lines: itemLines(item),
     })),
     {
-      title: `Итого: ${qty} шт, ${rub(orderSum(order))}`,
-      lines: [promocodeLine(order), order.isShipping ? `Доставка: ${rub(order.shipping_price)}` : ""],
+      title: `Итого${priceUnknown(order) ? " без доставки" : ""}: ${qty} шт, ${rub(orderSum(order))}`,
+      lines: [promocodeLine(order), order.isShipping ? `Доставка: ${priceUnknown(order) ? "СДЭК не посчитал, рассчитай и сообщи клиенту" : rub(order.shipping_price ?? 0)}` : ""],
     },
     {
       title: "Клиент",

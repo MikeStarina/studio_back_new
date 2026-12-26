@@ -91,7 +91,8 @@ export interface IOrder {
     fulfillment: boolean;
   };
   packages: [{ height: string; length: string; weight: string; width: string }];
-  shipping_price: number;
+  /** null: CDEK gave no price at the checkout, the manager calculates the delivery. */
+  shipping_price: number | null;
   order_status: string;
   createdAt: Date;
   comment: string;

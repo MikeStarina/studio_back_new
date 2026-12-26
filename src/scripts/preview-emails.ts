@@ -90,6 +90,7 @@ const run = async () => {
     ["order-prints-delivery.html", orderClientTemplate(order({ order_details: withPrints, isShipping: true, total_price: 13400, shipping_price: 390, discounted_price: 13400 }))],
     ["order-prints-delivery-promo.html", orderClientTemplate(order({ order_details: withPrints, isShipping: true, total_price: 13400, shipping_price: 390, discounted_price: Math.round(13400 * promoData.discount_ratio), promocode: promoData }))],
     ["order-staff-created.html", orderClientTemplate(order({ order_details: withPrints, isShipping: true, total_price: 13400, shipping_price: 390, discounted_price: Math.round(13400 * promoData.discount_ratio), promocode: promoData }), { title: "Новый заказ с сайта", lead: "Заказ №6750f0c2a1b2c3d4e5f60718 создан и ожидает оплаты." })],
+    ["order-delivery-price-unknown.html", orderClientTemplate(order({ order_details: withoutPrints, isShipping: true, shipping_point: undefined, total_price: 3 * Number(plain.price), shipping_price: null, discounted_price: 3 * Number(plain.price) }))],
     ["order-plain-pickup.html", orderClientTemplate(order({ order_details: withoutPrints, isShipping: false, total_price: 3 * Number(plain.price), shipping_price: 0, discounted_price: 3 * Number(plain.price) }))],
     ["order-plain-pickup-promo.html", orderClientTemplate(order({ order_details: withoutPrints, isShipping: false, total_price: 3 * Number(plain.price), shipping_price: 0, discounted_price: Math.round(3 * Number(plain.price) * promoData.discount_ratio), promocode: promoData }))],
   ];

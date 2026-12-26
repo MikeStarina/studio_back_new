@@ -108,6 +108,8 @@ export const orderClientTemplate = (data: IMailOrderdata, staff?: TStaffNote) =>
   const hasPromo = Boolean(promocode?.name);
   const paidShipping = isShipping && promocode?.mechanic !== "freeShipping";
   const shipping_price = Number(data.shipping_price) || 0;
+  // CDEK gave no price at the checkout: a zero would read as a free delivery.
+  const priceUnknown = paidShipping && data.shipping_price === null;
   const address = isShipping
     ? [
       shipping_city?.city,
@@ -137,12 +139,12 @@ export const orderClientTemplate = (data: IMailOrderdata, staff?: TStaffNote) =>
 
   <tr><td class="px" style="padding:8px 32px 0;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-      ${sumRow("Стоимость заказа", rub(total_price), !paidShipping && !hasPromo)}
-      ${paidShipping ? sumRow("Доставка", rub(shipping_price)) : ""}
-      ${paidShipping ? sumRow("Полная стоимость", rub(total_price + shipping_price), !hasPromo) : ""}
+      ${sumRow("Стоимость заказа", rub(total_price), (!paidShipping || priceUnknown) && !hasPromo)}
+      ${paidShipping ? sumRow("Доставка", priceUnknown ? "рассчитает менеджер" : rub(shipping_price)) : ""}
+      ${paidShipping && !priceUnknown ? sumRow("Полная стоимость", rub(total_price + shipping_price), !hasPromo) : ""}
       ${hasPromo ? sumRow("Промокод", esc(promocode.name)) : ""}
-      ${hasPromo ? sumRow("Стоимость со&nbsp;скидкой", rub(discounted_price), !paidShipping) : ""}
-      ${hasPromo && paidShipping ? sumRow("Итого с&nbsp;доставкой", rub(discounted_price + shipping_price), true) : ""}
+      ${hasPromo ? sumRow("Стоимость со&nbsp;скидкой", rub(discounted_price), !paidShipping || priceUnknown) : ""}
+      ${hasPromo && paidShipping && !priceUnknown ? sumRow("Итого с&nbsp;доставкой", rub(discounted_price + shipping_price), true) : ""}
     </table>
   </td></tr>
 
@@ -155,7 +157,7 @@ export const orderClientTemplate = (data: IMailOrderdata, staff?: TStaffNote) =>
           ${factRow("Телефон", `<span style="white-space:nowrap;">${esc(owner_phone)}</span>`)}
           ${factRow("Почта", esc(owner_email))}
           ${factRow("Получение", isShipping ? "Доставка СДЭК до&nbsp;пункта выдачи" : "Самовывоз из&nbsp;студии")}
-          ${isShipping ? factRow("Адрес пункта", address) : ""}
+          ${isShipping ? factRow(shipping_point?.code ? "Адрес пункта" : "Город", address) : ""}
         </table>
       </td></tr>
     </table>
