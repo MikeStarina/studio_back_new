@@ -175,6 +175,23 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
     }
   });
 
+  test("CDEK gave no price: the deal asks the manager to calculate it instead of showing a free delivery", async () => {
+    const { deal } = await create({
+      owner_name: `${PREFIX} Доставка`,
+      order_total_price: 1200,
+      order_discounted_price: 1200,
+      isShipping: true,
+      shipping_price: null,
+      shipping_city: { city: "Кировск" },
+      items: [{ name: "Шоппер", color: "белый", qtyAll: 1, item_price: 1200, printPrice: 0, qty: [{ name: "ONE SIZE", qty: 5, userQty: 1 }] }],
+    });
+
+    assert.equal(deal("OPPORTUNITY"), "1200");
+    const text = plain(deal("COMMENTS"));
+    assert.ok(text.includes("<b>Итого без доставки: 1 шт, 1 200 ₽</b><br>Доставка: СДЭК не посчитал, рассчитай и сообщи клиенту<br>"), text);
+    assert.ok(text.includes("Получение: доставка, Кировск<br>"), text);
+  });
+
   test("ad tags of the visit are in the deal of an order; a missing or malformed one is skipped", async () => {
     const { deal } = await create({
       owner_name: `${PREFIX} Метки`,

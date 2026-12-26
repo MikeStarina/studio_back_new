@@ -138,7 +138,7 @@ interface IMailOrderdata{
     _id: string;
   };
   discounted_price: number;
-  shipping_price: number;
+  shipping_price: number | null;
   order_details: [
     {
       textile: String;
