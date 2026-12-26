@@ -2,8 +2,8 @@ import { celebrate, Joi } from "celebrate";
 
 export const validatorLead = celebrate({
   body: Joi.object().keys({
-    name: Joi.string().min(2).max(30),
-    phone: Joi.string().min(2).max(12),
+    name: Joi.string().trim().min(2).max(30).required(),
+    phone: Joi.string().trim().min(2).max(12).required(),
     roistat: Joi.string(),
     // Checked where it is used (utils/utm.ts): a bad ad tag must not reject the call request.
     utm: Joi.any(),

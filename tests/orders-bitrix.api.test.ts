@@ -239,6 +239,24 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
     assert.equal(deal.fields.get("FIELDS[CATEGORY_ID]"), "52");
   });
 
+  for (const [what, contacts] of [
+    ["no contacts", {}],
+    ["no phone", { name: `${PREFIX} Без телефона` }],
+    ["no name", { phone: "+79215550101" }],
+    ["blank contacts", { name: "   ", phone: "   " }],
+  ] as const) {
+    test(`call request with ${what} is rejected and does not reach Bitrix`, async () => {
+      const res = await fetch(`${API_URL}/api/leads`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...contacts, roistat: "148963" }),
+      });
+
+      assert.equal(res.status, 400);
+      assert.deepEqual(calls, []);
+    });
+  }
+
   for (const mode of ["down", "html", "hang"] as const) {
     test(`Bitrix failure (${mode}): the order is saved once and the customer gets an answer`, { timeout: 40_000 }, async () => {
       stubMode = mode;
