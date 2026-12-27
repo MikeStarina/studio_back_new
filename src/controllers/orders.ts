@@ -11,6 +11,7 @@ import { findActivePromocode, NO_PROMOCODE } from "./promocodes";
 import { bitrixFetch, contactQuery } from "../utils/bitrix";
 import { isTestOrder } from "../utils/test-order";
 import { orderDealQuery } from "../utils/order-deal";
+import { copyOrdersNow } from "./orders-copy";
 
 export const createOrder = async (
   req: Request,
@@ -146,6 +147,7 @@ export const createOrder = async (
     */
 
     const savedOrder = await newOrder.save();
+    copyOrdersNow();
     const dealCreated = await createOrderDeal(
       savedOrder,
       randomManagerId,

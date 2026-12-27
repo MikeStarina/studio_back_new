@@ -106,3 +106,20 @@ const retentionFrom = new Date(getEnv("ORDER_RETENTION_FROM", "2026-12-06T00:00:
 export const ORDER_RETENTION_FROM = Number.isNaN(retentionFrom.getTime())
   ? new Date("2026-12-06T00:00:00+03:00")
   : retentionFrom;
+
+/**
+ * Copies of orders for the internal system (src/controllers/orders-copy.ts). Off unless the address, the key and
+ * the start date are all set; orders made before that date are not sent. In production the address must be https.
+ */
+const copyUrl = getEnv("ORDERS_COPY_URL", "");
+const copyToken = getEnv("ORDERS_COPY_TOKEN", "");
+const copyFrom = new Date(getEnv("ORDERS_COPY_FROM", ""));
+const copyInterval = parseInt(getEnv("ORDERS_COPY_INTERVAL_SECONDS", "60"), 10);
+const copyReady =
+  copyUrl.startsWith(IS_PRODUCTION ? "https://" : "http") && copyToken.length >= 32 && !Number.isNaN(copyFrom.getTime());
+if (copyUrl && !copyReady) {
+  console.error("Orders copy is off: check ORDERS_COPY_URL, ORDERS_COPY_TOKEN and ORDERS_COPY_FROM");
+}
+export const ORDERS_COPY = copyReady
+  ? { url: copyUrl, token: copyToken, from: copyFrom, intervalMs: (copyInterval > 0 ? copyInterval : 60) * 1000 }
+  : null;

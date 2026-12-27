@@ -3,6 +3,7 @@ import mongoose, { FilterQuery } from "mongoose";
 import Order, { IOrder } from "../models/order";
 import ServerError from "../utils/server-error-class";
 import { anonymizeOrder } from "./orders-retention";
+import { copyOrdersNow } from "./orders-copy";
 
 const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -303,6 +304,7 @@ export const updateOrderFlag = async (req: Request, res: Response, next: NextFun
       { new: true }
     ).lean();
     if (!doc) throw ServerError.error404("Заявка не найдена");
+    copyOrdersNow();
     return res.status(200).send({ data: toCard(doc) });
   } catch (err) {
     return next(toAdminError(err));
@@ -365,6 +367,7 @@ export const forgetCustomer = async (req: Request, res: Response, next: NextFunc
     assertOrderId(req.params.id);
     const doc = (await anonymizeOrder(req.params.id)) ?? (await Order.findById(req.params.id).lean());
     if (!doc) throw ServerError.error404("Заявка не найдена");
+    copyOrdersNow();
     return res.status(200).send({ data: toCard(doc) });
   } catch (err) {
     return next(toAdminError(err));
