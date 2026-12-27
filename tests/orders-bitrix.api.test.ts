@@ -41,7 +41,9 @@ const stub = createServer((req, res) => {
 });
 
 const orders = () => mongoose.connection.db!.collection("orders");
+const TEE = new mongoose.Types.ObjectId();
 const cleanup = async () => {
+  await mongoose.connection.db!.collection("products").deleteMany({ slug: { $regex: `^${PREFIX}` } });
   await orders().deleteMany({ owner_name: { $regex: `^${PREFIX}` } });
   await mongoose.connection.db!.collection("leads").deleteMany({ name: { $regex: `^${PREFIX}` } });
 };
@@ -78,6 +80,9 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
     await new Promise<void>((resolve) => stub.listen(Number(new URL(STUB_URL).port), "127.0.0.1", resolve));
     await mongoose.connect(DBURL, { dbName: "studio" });
     await cleanup();
+    await mongoose.connection.db!.collection("products").insertOne({
+      _id: TEE, slug: `${PREFIX}-tee`, name: "Футболка Deza x Pinhead", type: "totebag", price: 3850, color: "бежевый", isVisible: false,
+    });
   });
   beforeEach(() => {
     calls.splice(0);
@@ -98,7 +103,7 @@ describe("Bitrix deal of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB
       order_total_price: 7700,
       order_discounted_price: 7700,
       items: [{
-        name: "Футболка Deza x Pinhead", color: "бежевый", qtyAll: 2, item_price: 7700, printPrice: 0,
+        _id: String(TEE), name: "Футболка Deza x Pinhead", color: "бежевый", qtyAll: 2, item_price: 7700, printPrice: 0,
         qty: [{ name: "S", qty: 13, userQty: 1 }, { name: "M", qty: 11, userQty: 0 }, { name: "L", qty: 13, userQty: 1 }],
       }],
     });

@@ -22,13 +22,15 @@ export const getCdekToken = async () => {
           headers: {
             "Content-Type": "application/json",
           },
+          timeout: 5_000,
         }
       );
       //console.log(await data.json());
       const token = await data.json();
       //console.log(token);
       // console.log("load new token:", token.access_token);
-      return myCache.set("myKey", token.access_token, 3599);
+      myCache.set("myKey", token.access_token, 3599);
+      return token.access_token;
     } catch (err) {
       console.log(err);
     }

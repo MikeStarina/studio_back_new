@@ -11,6 +11,7 @@ import { findActivePromocode, NO_PROMOCODE } from "./promocodes";
 import { bitrixFetch, contactQuery } from "../utils/bitrix";
 import { isTestOrder } from "../utils/test-order";
 import { orderDealQuery } from "../utils/order-deal";
+import { priceOrder } from "../utils/order-price";
 import { copyOrdersNow } from "./orders-copy";
 
 export const createOrder = async (
@@ -26,9 +27,12 @@ export const createOrder = async (
 
   // The cart keeps an applied code for days: a code switched off or expired since then gives no discount.
   let activePromocode;
+  let price: Awaited<ReturnType<typeof priceOrder>>;
   let orderNumber: string | undefined;
   try {
+    if (!Array.isArray(orderData.items)) throw ServerError.error400();
     activePromocode = await findActivePromocode(orderData.order_promocode?.name);
+    price = await priceOrder(orderData, activePromocode);
     // The site server issues the number, but it comes here through the browser:
     // a malformed or already used one is dropped, and the order is saved without a number.
     const requested = typeof orderData.order_number === "string" && /^ST-\d{4,}$/.test(orderData.order_number)
@@ -43,17 +47,15 @@ export const createOrder = async (
     owner_name: orderData.owner_name,
     owner_phone: orderData.owner_phone,
     owner_email: orderData.owner_email,
-    total_price: orderData.order_total_price,
-    discounted_price: activePromocode
-      ? orderData.order_discounted_price
-      : orderData.order_total_price,
+    total_price: price.total,
+    discounted_price: price.discounted,
     promocode: activePromocode ? activePromocode.toObject() : NO_PROMOCODE,
     order_key: orderData.order_key,
-    order_details: orderData.items,
+    order_details: price.items,
     isShipping: orderData.isShipping,
     shipping_city: orderData.shipping_city,
     packages: orderData.packages,
-    shipping_price: orderData.shipping_price,
+    shipping_price: price.shipping,
     shipping_point: orderData.shipping_point,
     shipping: orderData.isShipping ? 'Доставка по РФ' : 'Самовывоз из студии',
     roistat: orderData.roistat,
@@ -111,7 +113,7 @@ export const createOrder = async (
           description: "Доставка СДЕК",
           quantity: 1,
           amount: {
-            value: data.shipping_price,
+            value: data.shipping_price ?? 0,
             currency: "RUB",
           },
           vat_code: "2",
@@ -153,8 +155,9 @@ export const createOrder = async (
       randomManagerId,
       /^@\w{3,32}$/.test(String(orderData.owner_telegram)) ? orderData.owner_telegram : "",
       orderData.utm,
+      price.notes,
     );
-    sendOrderMails(savedOrder, dealCreated);
+    sendOrderMails(savedOrder, dealCreated, price.notes);
 
     //const paymentUrl = await paymentRequest(paymentData);
     return res.send({ paymentUrl: '', id: savedOrder._id });
@@ -167,10 +170,10 @@ export const createOrder = async (
 type TSavedOrder = IOrder & { _id: unknown };
 
 /** The order is already saved: a Bitrix failure is logged and reported to the staff, the customer still gets an answer. */
-const createOrderDeal = async (order: TSavedOrder, managerId: number, telegram: string, utm: unknown): Promise<boolean> => {
+const createOrderDeal = async (order: TSavedOrder, managerId: number, telegram: string, utm: unknown, notes: string[]): Promise<boolean> => {
   try {
     const contactId = await addContact(order);
-    const dealQuery = orderDealQuery({ order, contactId, managerId, telegram, utm });
+    const dealQuery = orderDealQuery({ order, contactId, managerId, telegram, utm, notes });
     const dealResponse = await bitrixFetch("crm.deal.add", dealQuery);
     const response = await dealResponse.json();
     console.log('response from Bitrix24 (order creation):', response);
@@ -198,7 +201,7 @@ const logBitrixFailure = (what: string, error: unknown) => {
   console.error(`Bitrix24 failed, ${what}:`, [name, type, code].filter(Boolean).join(" "));
 };
 
-const sendOrderMails = (order: TSavedOrder, dealCreated: boolean) => {
+const sendOrderMails = (order: TSavedOrder, dealCreated: boolean, notes: string[]) => {
   try {
     sendMail({
       to: order.owner_email,
@@ -212,7 +215,7 @@ const sendOrderMails = (order: TSavedOrder, dealCreated: boolean) => {
       payload: '',
       html: orderClientTemplate(order, {
         title: 'Новый заказ с сайта',
-        lead: `Заказ №${order._id} создан и ожидает оплаты.${dealCreated ? '' : ' Битрикс не подтвердил сделку: проверьте, есть\u00A0ли она, и\u00A0если нет, заведите вручную.'}`,
+        lead: `Заказ №${order._id} создан и ожидает оплаты.${dealCreated ? '' : ' Битрикс не подтвердил сделку: проверьте, есть\u00A0ли она, и\u00A0если нет, заведите вручную.'}${notes.length ? ` Проверьте цену до счёта. ${notes.join('. ')}.` : ''}`,
       }),
     }).catch((error) => console.error('order mail to staff failed:', error));
   } catch (error) {
