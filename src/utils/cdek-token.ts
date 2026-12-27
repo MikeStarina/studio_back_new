@@ -29,10 +29,13 @@ export const getCdekToken = async () => {
       const token = await data.json();
       //console.log(token);
       // console.log("load new token:", token.access_token);
-      myCache.set("myKey", token.access_token, 3599);
+      // A refusal has no token: remembered, it would switch CDEK off for an hour.
+      if (token.access_token) myCache.set("myKey", token.access_token, 3599);
       return token.access_token;
     } catch (err) {
-      console.log(err);
+      // The message of a fetch error has the address with the client secret: only the kind of the failure is logged.
+      const { name, type, code } = err as { name?: string; type?: string; code?: string };
+      console.error("CDEK token request failed:", [name, type, code].filter(Boolean).join(" "));
     }
   }
 };

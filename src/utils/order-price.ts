@@ -19,6 +19,10 @@ type TItem = Record<string, unknown> & {
   item_price?: number;
   printPrice?: number;
   prints?: unknown[];
+  front_print?: string;
+  back_print?: string;
+  lsleeve_print?: string;
+  rsleeve_print?: string;
 };
 type TCartOrder = {
   items: TItem[];
@@ -63,14 +67,16 @@ export const priceOrder = async (order: TCartOrder, promo: IPromocode | null) =>
 
 type TLine = Awaited<ReturnType<typeof priceItem>>;
 
-const priceItem = async (item: TItem) => {
+/** `lines`, `sides` and `method` are filled only by the site server for print orders: from the browser they are dropped. */
+const priceItem = async ({ lines: _lines, sides: _sides, method: _method, ...item }: TItem) => {
   const qtyAll = quantity(item);
   const product = mongoose.isValidObjectId(item._id) ? await Product.findById(String(item._id)).lean() : null;
-  if (!product) {
+  // The site does not sell a product without a price either.
+  if (!product || !(Number(product.price) > 0)) {
     return {
-      product,
+      product: null,
       item: { ...item, qtyAll, item_price: amount(item.item_price) },
-      notes: [`Товара «${item.name}» нет в каталоге, цена взята с сайта`],
+      notes: [`Товара «${item.name}» нет в каталоге или у него нет цены, она взята с сайта`],
     };
   }
   const name = String(product.name);
@@ -88,9 +94,14 @@ const priceItem = async (item: TItem) => {
       printPrice,
       item_price: Number(product.price) * qtyAll + printPrice,
     },
-    notes: printPrice > 0 || item.prints?.length ? [`Сервер не пересчитал цену печати на «${name}», она взята с сайта`] : [],
+    notes: hasPrint(item) ? [`Сервер не пересчитал цену печати на «${name}», она взята с сайта`] : [],
   };
 };
+
+/** The print price comes from the browser and may be sent as zero: any trace of a print counts. */
+const hasPrint = (item: TItem): boolean =>
+  Number(item.printPrice) > 0 || Boolean(item.prints?.length)
+  || [item.front_print, item.back_print, item.lsleeve_print, item.rsleeve_print].some(Boolean);
 
 /** The sizes are what gets packed, so the quantity is their sum. A negative one would lower the total of the order. */
 const quantity = ({ qty, qtyAll }: TItem): number => {

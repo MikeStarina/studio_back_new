@@ -22,6 +22,8 @@ if (!API_URL || !DBURL || /pnhd\.ru/.test(API_URL)) {
 }
 
 let cdekDown = false;
+/** The first token request that reaches the stub is refused. The API also asks at its start, before the stub listens. */
+let tokenRefusals = 1;
 const deals: URLSearchParams[] = [];
 const cdekRequests: Array<Record<string, unknown>> = [];
 const stub = createServer((req, res) => {
@@ -30,6 +32,7 @@ const stub = createServer((req, res) => {
   req.on("end", () => {
     const url = req.url ?? "";
     res.setHeader("Content-Type", "application/json");
+    if (url.startsWith("/cdek/token") && tokenRefusals-- > 0) return void res.end(JSON.stringify({ error: "invalid_client" }));
     if (url.startsWith("/cdek/token")) return void res.end(JSON.stringify({ access_token: "stub-token" }));
     if (url.startsWith("/cdek/calculate")) {
       if (cdekDown || req.headers.authorization?.trim() !== "Bearer stub-token") return void res.end(JSON.stringify({ errors: [{ code: "down" }] }));
@@ -50,6 +53,7 @@ const cleanup = async () => {
 
 const tee = new mongoose.Types.ObjectId();
 const hoodie = new mongoose.Types.ObjectId();
+const draft = new mongoose.Types.ObjectId();
 const product = (_id: mongoose.Types.ObjectId, name: string, type: string, price: number, weight: number) => ({
   _id, slug: `${PREFIX}-${type}`, name, type, price, color: "чёрный", description: "test", isVisible: false,
   shippingParams: { weight, width: 10, length: 10, depth: 10 }, sizes: [{ name: "S", qty: 5 }, { name: "M", qty: 5 }],
@@ -89,7 +93,7 @@ describe("price of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB_URL a
     await new Promise<void>((resolve) => stub.listen(Number(new URL(STUB_URL).port), "127.0.0.1", resolve));
     await mongoose.connect(DBURL, { dbName: "studio" });
     await cleanup();
-    await collection("products").insertMany([product(tee, "Футболка тест", "totebag", 1500, 300), product(hoodie, "Худи тест", "hoodie", 4000, 900)]);
+    await collection("products").insertMany([product(tee, "Футболка тест", "totebag", 1500, 300), product(hoodie, "Худи тест", "hoodie", 4000, 900), product(draft, "Черновик тест", "draft", 0, 100)]);
     await collection("promocodes").insertMany([
       { name: `${PREFIX}ALL`, mechanic: "discount", discount_ratio: 0.9, discounted_item: "all", isActive: true },
       { name: `${PREFIX}HOODIE`, mechanic: "discount", discount_ratio: 0.5, discounted_item: "hoodie", isActive: true },
@@ -106,6 +110,13 @@ describe("price of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB_URL a
     await mongoose.disconnect();
     stub.closeAllConnections();
     stub.close();
+  });
+
+  test("a refused CDEK token is not remembered: the next order gets its delivery counted", async () => {
+    const order = { order_total_price: 1500, order_discounted_price: 1500, isShipping: true, shipping_price: 350, shipping_city: { code: 44, city: "Москва" }, items: [item(tee, "Футболка тест", 1, 1500)] };
+    assert.equal((await create(order)).stored.shipping_price, 350);
+    deals.splice(0);
+    assert.equal((await create(order)).stored.shipping_price, 400);
   });
 
   test("an honest order keeps its sums and has no warning", async () => {
@@ -222,5 +233,32 @@ describe("price of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB_URL a
     assert.equal(stored.discounted_price, 3300);
     assert.ok(text.includes("«Старый товар» нет в каталоге"), text);
     assert.ok(text.includes("цену печати на «Футболка тест»"), text);
+  });
+
+  test("a print in the old text form is not given away silently", async () => {
+    const { text } = await create({
+      order_total_price: 1500, order_discounted_price: 1500,
+      items: [item(tee, "Футболка тест", 1, 1500, { front_print: "Файл: https://cdn.example.com/a.png, Превью: https://cdn.example.com/b.png; Размер: 20x30 см." })],
+    });
+    assert.ok(text.includes("цену печати на «Футболка тест»"), text);
+  });
+
+  test("a product without a price in the catalog is not sold for nothing silently", async () => {
+    const { text } = await create({ order_total_price: 0, order_discounted_price: 0, items: [item(draft, "Черновик тест", 1, 0)] });
+    assert.ok(text.includes("«Черновик тест» нет в каталоге"), text);
+  });
+
+  test("fields only the site server fills are not taken from the browser", async () => {
+    const { stored } = await create({
+      order_total_price: 1500, order_discounted_price: 1500,
+      items: [item(tee, "Футболка тест", 1, 1500, {
+        method: "dtf",
+        lines: [{ color: "чёрный", qty: 5, perItem: 1500, total: 7500, sizes: [{ name: "M", qty: 5 }] }],
+        sides: [{ side: "front", method: "dtf", format: "A4", wCm: 20, hCm: 30 }],
+      })],
+    });
+    const [saved] = stored.order_details;
+    assert.deepEqual([saved.method, saved.lines, saved.sides], [undefined, [], []]);
+    assert.equal(saved.qtyAll, 1);
   });
 });
