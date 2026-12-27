@@ -30,8 +30,11 @@ type TCartOrder = {
   order_discounted_price?: number;
   isShipping?: boolean;
   shipping_city?: { code?: unknown };
+  shipping_point?: { code?: unknown };
   shipping_price?: number | null;
 };
+/** A delivery point as CDEK returns it. */
+type TPoint = { code: string; name?: string; location: { city_code: number; city?: string; region?: string; region_code?: number } };
 
 /**
  * Price of a catalog cart order, counted here: the request comes from the browser and its sums can be forged.
@@ -45,10 +48,13 @@ export const priceOrder = async (order: TCartOrder, promo: IPromocode | null) =>
 
   const total = lines.reduce((sum, line) => sum + line.item.item_price, 0);
   // The site rounds the discount once over the whole order.
-  const discounted = ratio === 1
-    ? total
-    : Math.round(lines.reduce((sum, line) => sum + line.item.item_price * (covers(promo, line.product) ? ratio : 1), 0));
-  const delivery = order.isShipping && !freeShipping ? await priceDelivery(order, lines, total) : { price: 0, notes: [] };
+  const isCovered = lines.map((line) => ratio !== 1 && covers(promo, line.product));
+  const discounted = Math.round(lines.reduce((sum, line, i) => sum + line.item.item_price * (isCovered[i] ? ratio : 1), 0));
+  const sums = lines.map(({ item: { item_price } }, i) => ({ full: item_price, discounted: isCovered[i] ? Math.round(item_price * ratio) : item_price }));
+  // The rest of the rounding goes to the last discounted item, as on the site: the items add up to the total.
+  const rest = discounted - sums.reduce((sum, item) => sum + item.discounted, 0);
+  const last = isCovered.lastIndexOf(true);
+  const delivery: TDelivery = order.isShipping && !freeShipping ? await priceDelivery(order, lines, total) : { price: 0, notes: [] };
 
   const seen = amount(order.order_discounted_price) + (order.isShipping ? amount(order.shipping_price) : 0);
   const counted = discounted + (delivery.price ?? 0);
@@ -57,6 +63,9 @@ export const priceOrder = async (order: TCartOrder, promo: IPromocode | null) =>
     total,
     discounted,
     shipping: delivery.price,
+    point: delivery.point,
+    /** For the answer: the site shows the customer these sums, not the ones the browser counted. */
+    shown: { items: sums.map((item, i) => (i === last ? { ...item, discounted: item.discounted + rest } : item)), shipping: delivery.price },
     notes: [
       ...lines.flatMap((line) => line.notes),
       ...delivery.notes,
@@ -114,36 +123,59 @@ const covers = (promo: IPromocode | null, product: TLine["product"]): boolean =>
   !promo?.discounted_item || promo.discounted_item === "all"
   || (product !== null && [product.type, product._id, product.slug].map(String).includes(promo.discounted_item));
 
+type TDelivery = { price: number | null; notes: string[]; point?: TPoint };
+
 /** null: the manager calculates the delivery, as when CDEK gave the site no price. */
-const priceDelivery = async (order: TCartOrder, lines: TLine[], total: number): Promise<{ price: number | null; notes: string[] }> => {
+const priceDelivery = async (order: TCartOrder, lines: TLine[], total: number): Promise<TDelivery> => {
   if (order.shipping_price === null) return { price: null, notes: [] };
-  const price = await cdekPrice(order.shipping_city?.code, lines, total);
-  return price !== null
-    ? { price, notes: [] }
-    : { price: amount(order.shipping_price) || null, notes: ["СДЭК не ответил или не хватило данных: доставку сервер не пересчитал"] };
+  const pointCode = order.shipping_point?.code;
+  // The city in the request may differ from the one the parcel goes to: the point decides, and CDEK knows its city.
+  const point = pointCode ? await cdekPoint(String(pointCode)) : null;
+  const cityCode = pointCode ? point?.location.city_code : order.shipping_city?.code;
+  const price = await cdekPrice(cityCode, lines, total);
+  return {
+    price: price ?? (amount(order.shipping_price) || null),
+    point: point ?? undefined,
+    notes: [
+      ...(pointCode ? [] : ["Пункт выдачи не выбран, город доставки взят с сайта"]),
+      ...(price === null ? ["СДЭК не ответил или не хватило данных: доставку сервер не пересчитал"] : []),
+    ],
+  };
+};
+
+const cdekPoint = async (code: string): Promise<TPoint | null> => {
+  const points = await cdekRequest(process.env.CDEK_DELIVERY_POINTS_URL, `?code=${encodeURIComponent(code)}`);
+  return Array.isArray(points) ? (points as TPoint[]).find((point) => point.code === code && point.location?.city_code) ?? null : null;
 };
 
 /** The same request the checkout sends: tariff 138 from Saint Petersburg, insured for the price without the discount. */
 const cdekPrice = async (cityCode: unknown, lines: TLine[], total: number): Promise<number | null> => {
-  const url = (process.env.CDEK_CALCULATE_DELIVERY ?? "").trim();
-  if (!url || !cityCode || lines.some((line) => !line.product)) return null;
+  if (!cityCode || lines.some((line) => !line.product)) return null;
+  const answer = await cdekRequest(process.env.CDEK_CALCULATE_DELIVERY, "", {
+    tariff_code: "138",
+    from_location: { code: "137" },
+    to_location: { code: String(cityCode) },
+    services: [{ code: "INSURANCE", parameter: String(total) }],
+    packages: lines.map((line) => ({ weight: Number(line.product?.shippingParams?.weight) * line.item.qtyAll })),
+  });
+  const { total_sum } = (answer ?? {}) as { total_sum?: number };
+  return total_sum && total_sum > 0 ? Math.round(total_sum / ACQUIRE_RATIO) : null;
+};
+
+/** null: CDEK is not set up or did not answer. */
+const cdekRequest = async (address = "", query = "", body?: unknown): Promise<unknown> => {
+  const url = address.trim();
+  if (!url) return null;
   try {
-    const res = await fetch(url, {
-      method: "POST",
+    const res = await fetch(`${url}${query}`, {
+      method: body ? "POST" : "GET",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${await getCdekToken()}` },
-      body: JSON.stringify({
-        tariff_code: "138",
-        from_location: { code: "137" },
-        to_location: { code: String(cityCode) },
-        services: [{ code: "INSURANCE", parameter: String(total) }],
-        packages: lines.map((line) => ({ weight: Number(line.product?.shippingParams?.weight) * line.item.qtyAll })),
-      }),
+      body: body ? JSON.stringify(body) : undefined,
       timeout: CDEK_TIMEOUT_MS,
     });
-    const { total_sum } = (await res.json()) as { total_sum?: number };
-    return total_sum && total_sum > 0 ? Math.round(total_sum / ACQUIRE_RATIO) : null;
+    return await res.json();
   } catch (error) {
-    console.error("CDEK price of an order failed:", (error as Error).name);
+    console.error("CDEK request for an order failed:", (error as Error).name);
     return null;
   }
 };

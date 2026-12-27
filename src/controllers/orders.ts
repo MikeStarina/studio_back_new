@@ -53,10 +53,10 @@ export const createOrder = async (
     order_key: orderData.order_key,
     order_details: price.items,
     isShipping: orderData.isShipping,
-    shipping_city: orderData.shipping_city,
+    shipping_city: price.point ? { ...price.point.location, code: price.point.location.city_code } : orderData.shipping_city,
     packages: orderData.packages,
     shipping_price: price.shipping,
-    shipping_point: orderData.shipping_point,
+    shipping_point: price.point ?? orderData.shipping_point,
     shipping: orderData.isShipping ? 'Доставка по РФ' : 'Самовывоз из студии',
     roistat: orderData.roistat,
     isTest: isTestOrder({ name: String(orderData.owner_name ?? ""), phone: String(orderData.owner_phone ?? "") }),
@@ -160,7 +160,7 @@ export const createOrder = async (
     sendOrderMails(savedOrder, dealCreated, price.notes);
 
     //const paymentUrl = await paymentRequest(paymentData);
-    return res.send({ paymentUrl: '', id: savedOrder._id });
+    return res.send({ paymentUrl: '', id: savedOrder._id, price: price.shown });
   } catch {
     next(ServerError.error400());
     // next(e.message);

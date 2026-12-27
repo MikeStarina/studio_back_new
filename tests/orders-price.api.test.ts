@@ -4,7 +4,7 @@
  * Never point them at production: they create and delete orders, products and promocodes.
  *
  *   BITRIX_STUB_URL=http://127.0.0.1:8190 CDEK_AUTH_URL=http://127.0.0.1:8190/cdek \
- *   CDEK_CALCULATE_DELIVERY=http://127.0.0.1:8190/cdek/calculate API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27117 \
+ *   CDEK_CALCULATE_DELIVERY=http://127.0.0.1:8190/cdek/calculate CDEK_DELIVERY_POINTS_URL=http://127.0.0.1:8190/cdek/points API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27117 \
  *     node --require ts-node/register/transpile-only --test tests/orders-price.api.test.ts
  */
 import { after, before, beforeEach, describe, test } from "node:test";
@@ -21,6 +21,12 @@ if (!API_URL || !DBURL || /pnhd\.ru/.test(API_URL)) {
   throw new Error("Set API_URL and DBURL to a local API and its test database");
 }
 
+/** The delivery point as CDEK returns it. */
+const VVO = {
+  code: "VVO1", name: "На Светланской", type: "PVZ",
+  location: { city_code: 288, city: "Владивосток", region: "Приморский край", region_code: 25, address: "ул. Светланская, 1" },
+};
+
 let cdekDown = false;
 /** The first token request that reaches the stub is refused. The API also asks at its start, before the stub listens. */
 let tokenRefusals = 1;
@@ -34,6 +40,11 @@ const stub = createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (url.startsWith("/cdek/token") && tokenRefusals-- > 0) return void res.end(JSON.stringify({ error: "invalid_client" }));
     if (url.startsWith("/cdek/token")) return void res.end(JSON.stringify({ access_token: "stub-token" }));
+    if (url.startsWith("/cdek/points")) {
+      if (cdekDown) return void res.end(JSON.stringify({ errors: [{ code: "down" }] }));
+      const code = new URL(url, STUB_URL).searchParams.get("code");
+      return void res.end(JSON.stringify(code === VVO.code ? [VVO] : []));
+    }
     if (url.startsWith("/cdek/calculate")) {
       if (cdekDown || req.headers.authorization?.trim() !== "Bearer stub-token") return void res.end(JSON.stringify({ errors: [{ code: "down" }] }));
       cdekRequests.push(JSON.parse(body));
@@ -97,6 +108,7 @@ describe("price of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB_URL a
     await collection("promocodes").insertMany([
       { name: `${PREFIX}ALL`, mechanic: "discount", discount_ratio: 0.9, discounted_item: "all", isActive: true },
       { name: `${PREFIX}HOODIE`, mechanic: "discount", discount_ratio: 0.5, discounted_item: "hoodie", isActive: true },
+      { name: `${PREFIX}ODD`, mechanic: "discount", discount_ratio: 0.9333, discounted_item: "all", isActive: true },
       { name: `${PREFIX}FREE`, mechanic: "freeShipping", discount_ratio: 1, discounted_item: "all", isActive: true },
     ]);
   });
@@ -200,6 +212,47 @@ describe("price of a catalog order", { skip: !STUB_URL && "set BITRIX_STUB_URL a
       services: [{ code: "INSURANCE", parameter: "7000" }], packages: [{ weight: 600 }, { weight: 900 }],
     }]);
     assert.ok(text.includes("на сайте клиент видел 7 001 ₽, сервер насчитал 7 400 ₽"), text);
+  });
+
+  test("the city of the delivery comes from CDEK by the delivery point, not from the request", async () => {
+    const { stored, text } = await create({
+      order_total_price: 1500, order_discounted_price: 1500, isShipping: true, shipping_price: 400,
+      shipping_city: { code: 44, city: "Москва" }, shipping_point: { code: "VVO1", name: "Подделка", location: { address: "ул. Не та, 5" } },
+      items: [item(tee, "Футболка тест", 1, 1500)],
+    });
+    assert.deepEqual(cdekRequests.map((x) => x.to_location), [{ code: "288" }]);
+    assert.equal(stored.shipping_city.code, 288);
+    assert.equal(stored.shipping_city.city, "Владивосток");
+    assert.equal(stored.shipping_point.name, "На Светланской");
+    assert.ok(text.includes("Владивосток") && text.includes("ул. Светланская, 1"), text);
+    assert.ok(!text.includes("Москва") && !text.includes("Не та") && !text.includes("Проверь"), text);
+  });
+
+  test("a point CDEK does not know, or no point at all, keeps the order and warns the manager", async () => {
+    const order = {
+      order_total_price: 1500, order_discounted_price: 1500, isShipping: true, shipping_price: 400,
+      shipping_city: { code: 44, city: "Москва" }, items: [item(tee, "Футболка тест", 1, 1500)],
+    };
+    const unknown = await create({ ...order, shipping_point: { code: "NOPE", name: "Нет такого" } });
+    assert.equal(unknown.stored.shipping_price, 400);
+    assert.ok(unknown.text.includes("доставку сервер не пересчитал"), unknown.text);
+    deals.splice(0);
+    const missing = await create(order);
+    assert.equal(missing.stored.shipping_price, 400);
+    assert.ok(missing.text.includes("Пункт выдачи не выбран"), missing.text);
+  });
+
+  test("the answer has the sums the server counted: the site shows them to the customer", async () => {
+    const res = await post({
+      order_total_price: 1, order_discounted_price: 1, isShipping: true, shipping_price: 1,
+      shipping_city: { code: 288, city: "Владивосток" }, shipping_point: { code: "VVO1" }, order_promocode: { name: `${PREFIX}ODD` },
+      items: [item(tee, "Футболка тест", 1, 1), item(hoodie, "Худи тест", 1, 1)],
+    });
+    // 1500 * 0.9333 = 1399.95 and 4000 * 0.9333 = 3733.2: together 5133.15, rounded once over the order.
+    assert.deepEqual(((await res.json()) as { price: unknown }).price, {
+      items: [{ full: 1500, discounted: 1400 }, { full: 4000, discounted: 3733 }], shipping: 400,
+    });
+    assert.equal(deals[0].get("FIELDS[OPPORTUNITY]"), "5533");
   });
 
   test("CDEK does not answer: the order is taken with the site's delivery price and a warning", async () => {
