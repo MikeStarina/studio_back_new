@@ -26,17 +26,25 @@ if (!API_URL || !DBURL || /pnhd\.ru/.test(API_URL + COPY_URL)) {
 
 type Call = { auth: string; raw: string; body: Record<string, any>; at: number };
 let answer: number | "drop" = 200;
+/** Some other site answers 200 with a page. */
+let page = false;
 let answerFor: Record<string, number> = {};
+/** Record ids of every check, and the ones the stub calls lost. */
+const checks: string[][] = [];
+let missing: string[] = [];
 const calls: Call[] = [];
 const stub = createServer((req, res) => {
   let raw = "";
   req.on("data", (chunk) => (raw += chunk));
   req.on("end", () => {
-    const body = JSON.parse(raw);
-    calls.push({ auth: req.headers.authorization ?? "", raw, body, at: Date.now() });
+    const { order: body, check } = JSON.parse(raw);
+    if (check) checks.push(check);
+    else calls.push({ auth: req.headers.authorization ?? "", raw, body, at: Date.now() });
     if (answer === "drop") return void req.socket.destroy();
-    res.statusCode = answerFor[body.number] ?? answer;
-    res.end("{}");
+    res.statusCode = (body && answerFor[body.number]) ?? answer;
+    if (res.statusCode !== 200) return void res.end("{}");
+    if (page) return void res.end("<html>ok</html>");
+    res.end(JSON.stringify(check ? { ok: true, missing: check.filter((id: string) => missing.includes(id)) } : { ok: true }));
   });
 });
 
@@ -95,7 +103,10 @@ describe("copies of orders", { skip: !COPY_URL && "set ORDERS_COPY_* for the API
     await wait(300);
     answer = 200;
     answerFor = {};
+    page = false;
+    missing = [];
     calls.splice(0);
+    checks.splice(0);
   });
   after(async () => {
     await clear();
@@ -188,17 +199,31 @@ describe("copies of orders", { skip: !COPY_URL && "set ORDERS_COPY_* for the API
     assert.equal(sent("ST-9004").length, 0);
   });
 
-  test("receiver down: the order waits, retries slow down and it gets through", async () => {
+  test("receiver down: the order waits, only the sign of life is sent, then it gets through", async () => {
     answer = "drop";
     await insert("ST-9006");
-    await waitFor(() => sent("ST-9006").length === 3, 15000);
-    const [a, b, c] = sent("ST-9006").map((call) => call.at);
-    assert.ok(c - b > b - a, "the second pause is longer than the first");
+    await waitFor(() => checks.length >= 3);
+    assert.equal(sent("ST-9006").length, 0);
     assert.equal((await fetch(`${API_URL}/health`)).status, 200);
     answer = 200;
-    await waitFor(() => sent("ST-9006").length === 4, 15000);
+    await waitFor(() => sent("ST-9006").length === 1);
     await wait(2500);
-    assert.equal(sent("ST-9006").length, 4);
+    assert.equal(sent("ST-9006").length, 1);
+  });
+
+  test("a page of another site instead of the receiver is not a success", async () => {
+    page = true;
+    await insert("ST-9011");
+    await waitFor(() => checks.length >= 2);
+    assert.equal(sent("ST-9011").length, 0);
+    page = false;
+    await waitFor(() => sent("ST-9011").length === 1);
+  });
+
+  test("the receiver hears from the server even when there are no orders", async () => {
+    await waitFor(() => checks.length >= 2);
+    assert.deepEqual(checks.at(-1), []);
+    assert.equal(calls.length, 0);
   });
 
   test("a refused order does not hold the others and is tried again when it changes", async () => {
@@ -218,5 +243,8 @@ describe("copies of orders", { skip: !COPY_URL && "set ORDERS_COPY_* for the API
     await insert("ST-9009", {}, "2026-12-20T12:00:00+03:00");
     await insert("ST-9010", {}, "2026-12-20T13:00:00+03:00");
     await waitFor(() => sent("ST-9010").length === 1, 15000);
+    await waitFor(() => sent("ST-9009").length === 3, 15000);
+    const [a, b, c] = sent("ST-9009").map((call) => call.at);
+    assert.ok(c - b > b - a, "the second pause is longer than the first");
   });
 });

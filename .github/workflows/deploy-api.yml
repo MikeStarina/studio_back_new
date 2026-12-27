@@ -64,6 +64,9 @@ jobs:
           BLOG_IMPORT_TOKEN: ${{ secrets.BLOG_IMPORT_TOKEN }}
           ORDERS_INGEST_TOKEN: ${{ secrets.ORDERS_INGEST_TOKEN }}
           ORDER_RETENTION_DAYS: ${{ vars.ORDER_RETENTION_DAYS }}
+          ORDERS_COPY_URL: ${{ secrets.ORDERS_COPY_URL }}
+          ORDERS_COPY_TOKEN: ${{ secrets.ORDERS_COPY_TOKEN }}
+          ORDERS_COPY_FROM: ${{ vars.ORDERS_COPY_FROM }}
           PAYMENT_AUTH: ${{ secrets.PAYMENT_AUTH }}
           BITRIX_WEBHOOK_URL: ${{ secrets.BITRIX_WEBHOOK_URL }}
           BITRIX_PAYMENT_WEBHOOK_URL: ${{ secrets.BITRIX_PAYMENT_WEBHOOK_URL }}
@@ -114,6 +117,9 @@ jobs:
             echo "BLOG_IMPORT_TOKEN=${BLOG_IMPORT_TOKEN}"
             echo "ORDERS_INGEST_TOKEN=${ORDERS_INGEST_TOKEN}"
             echo "ORDER_RETENTION_DAYS=${ORDER_RETENTION_DAYS:-365}"
+            echo "ORDERS_COPY_URL=${ORDERS_COPY_URL}"
+            echo "ORDERS_COPY_TOKEN=${ORDERS_COPY_TOKEN}"
+            echo "ORDERS_COPY_FROM=${ORDERS_COPY_FROM}"
             echo "PAYMENT_AUTH=${PAYMENT_AUTH}"
             echo "BITRIX_WEBHOOK_URL=${BITRIX_WEBHOOK_URL}"
             echo "BITRIX_PAYMENT_WEBHOOK_URL=${BITRIX_PAYMENT_WEBHOOK_URL}"
