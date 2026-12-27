@@ -1,0 +1,222 @@
+/**
+ * Tests of the order copies against a running API and its own EMPTY database. The receiver is a stub in this file.
+ * Never point them at production or at a database with real orders: every order there would be sent to the stub.
+ *
+ *   ORDERS_COPY_URL=http://127.0.0.1:8191/orders ORDERS_COPY_TOKEN=<32+ characters> \
+ *   ORDERS_COPY_FROM=2026-01-01T00:00:00+03:00 ORDERS_COPY_INTERVAL_SECONDS=1 \
+ *   API_URL=http://localhost:8100 DBURL=mongodb://127.0.0.1:27118 \
+ *     node --require ts-node/register/transpile-only --test tests/orders-copy.api.test.ts
+ *
+ * Start the API with the same ORDERS_COPY_* values.
+ */
+import { after, before, beforeEach, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
+import mongoose from "mongoose";
+
+const API_URL = process.env.API_URL ?? "";
+const DBURL = process.env.DBURL ?? "";
+const COPY_URL = process.env.ORDERS_COPY_URL ?? "";
+const TOKEN = process.env.ORDERS_COPY_TOKEN ?? "";
+
+if (!API_URL || !DBURL || /pnhd\.ru/.test(API_URL + COPY_URL)) {
+  throw new Error("Set API_URL and DBURL to a local API and its test database");
+}
+
+type Call = { auth: string; raw: string; body: Record<string, any>; at: number };
+let answer: number | "drop" = 200;
+let answerFor: Record<string, number> = {};
+const calls: Call[] = [];
+const stub = createServer((req, res) => {
+  let raw = "";
+  req.on("data", (chunk) => (raw += chunk));
+  req.on("end", () => {
+    const body = JSON.parse(raw);
+    calls.push({ auth: req.headers.authorization ?? "", raw, body, at: Date.now() });
+    if (answer === "drop") return void req.socket.destroy();
+    res.statusCode = answerFor[body.number] ?? answer;
+    res.end("{}");
+  });
+});
+
+const db = () => mongoose.connection.db!;
+const orders = () => db().collection("orders");
+const clear = async () => {
+  await orders().deleteMany({});
+  await db().collection("order_copies").deleteMany({});
+};
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const waitFor = async (check: () => boolean, ms = 8000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) assert.fail(`not sent in time, calls: ${calls.map((c) => c.body.number).join(", ")}`);
+    await wait(50);
+  }
+};
+const sent = (number: string) => calls.filter((call) => call.body.number === number);
+
+const idAt = (iso: string) =>
+  new mongoose.Types.ObjectId(Math.floor(Date.parse(iso) / 1000).toString(16).padStart(8, "0") + randomBytes(8).toString("hex"));
+
+const contacts = {
+  owner_name: "Секрет Клиентов",
+  owner_phone: "+79215550199",
+  owner_email: "secret-client@example.com",
+  owner_telegram: "@secret_client",
+  comment: "Секретный комментарий",
+  shipping_address: "Казань, Секретная улица, 1",
+  shipping_city: { city: "Казань", code: 424 },
+  shipping_point: { code: "KZN1", name: "Секретный пункт" },
+};
+
+const insert = async (number: string, fields: Record<string, unknown> = {}, iso = "2026-12-20T12:00:00+03:00") => {
+  const _id = idAt(iso);
+  await orders().insertOne({
+    _id, order_number: number, source: "constructor", isTest: false, ...contacts,
+    total_price: 1000, discounted_price: 1000, promocode: { name: "" }, isShipping: false,
+    order_details: [{ name: "Футболка", qtyAll: 1, item_price: 1000 }], print_files: [],
+    ...fields,
+  });
+  return _id;
+};
+
+describe("copies of orders", { skip: !COPY_URL && "set ORDERS_COPY_* for the API and the tests" }, () => {
+  before(async () => {
+    await mongoose.connect(DBURL, { dbName: "studio" });
+    const foreign = await orders().countDocuments({ owner_name: { $ne: contacts.owner_name } });
+    assert.equal(foreign, 0, "the test database must have no other orders");
+    await clear();
+    await new Promise<void>((resolve) => stub.listen(Number(new URL(COPY_URL).port), "127.0.0.1", resolve));
+  });
+  beforeEach(async () => {
+    await clear();
+    // A pass that has already read the old orders ends before the test starts counting.
+    await wait(300);
+    answer = 200;
+    answerFor = {};
+    calls.splice(0);
+  });
+  after(async () => {
+    await clear();
+    await mongoose.disconnect();
+    stub.closeAllConnections();
+    stub.close();
+  });
+
+  test("constructor order: exact copy without the customer's data", async () => {
+    const id = await insert("ST-9001", {
+      total_price: 5000, discounted_price: 4500, promocode: { name: "SPRING10" }, isShipping: true,
+      order_details: [{
+        name: "Футболка Oversize", color: "Белый", qtyAll: 3, item_price: 4500, method: "dtf",
+        qty: [{ name: "M", qty: 2, userQty: 2 }],
+        lines: [{ color: "Белый", qty: 3, perItem: 1500, total: 4500, sizes: [{ name: "M", qty: 2 }, { name: "L", qty: 1 }] }],
+        sides: [{ side: "front", method: "dtf", format: "A4", wCm: 20, hCm: 28, sourceDpi: 120 }],
+      }],
+      print_files: [{ name: "Секрет Клиентов.png", title: "Секретный файл", kind: "client", side: "front", sizeBytes: 2048 }],
+    });
+    await waitFor(() => sent("ST-9001").length > 0);
+    const [call] = sent("ST-9001");
+    assert.equal(call.auth, `Bearer ${TOKEN}`);
+    assert.deepEqual(call.body, {
+      source_id: id.toHexString(),
+      number: "ST-9001",
+      source: "constructor",
+      ordered_at: "2026-12-20T09:00:00.000Z",
+      is_test: false,
+      brief: false,
+      total: 4500,
+      full_total: 5000,
+      promocode: "SPRING10",
+      delivery: "delivery",
+      delivery_cost: null,
+      items: [{
+        garment: "Футболка Oversize", qty: 3, total: 4500,
+        lines: [{ color: "Белый", qty: 3, sizes: [["M", 2], ["L", 1]] }],
+        prints: [{ side: "front", method: "dtf", format: "A4", wCm: 20, hCm: 28 }],
+      }],
+      files: [{ kind: "client", side: "front", sizeBytes: 2048 }],
+    });
+    assert.doesNotMatch(call.raw, /секрет|secret|5550199|казань|KZN1/i);
+  });
+
+  test("catalog order: ordered sizes, short number, print size and delivery price", async () => {
+    const id = await insert("", {
+      source: "cart", isShipping: true, shipping_price: 390,
+      order_details: [{
+        name: "Худи", color: "Черный", qtyAll: 2, item_price: 9000,
+        qty: [{ name: "S", qty: 13, userQty: 0 }, { name: "M", qty: 11, userQty: 2 }],
+        prints: [{ file: "https://cdn.example.com/secret.png", name: "secret.png", size: "20x30", format: "A4", price: 800 }],
+      }],
+    });
+    await orders().updateOne({ _id: id }, { $unset: { order_number: 1 } });
+    const number = id.toHexString().slice(-6).toUpperCase();
+    await waitFor(() => sent(number).length > 0);
+    const { body, raw } = sent(number)[0];
+    assert.equal(body.source, "catalog");
+    assert.equal(body.full_total, null);
+    assert.equal(body.delivery_cost, 390);
+    assert.deepEqual(body.items, [{
+      garment: "Худи", qty: 2, total: 9000,
+      lines: [{ color: "Черный", qty: 2, sizes: [["M", 2]] }],
+      prints: [{ side: "", method: "", format: "A4", wCm: 20, hCm: 30 }],
+    }]);
+    assert.doesNotMatch(raw, /secret/i);
+  });
+
+  test("sent once; a changed order is sent again, erased contacts change nothing", async () => {
+    const id = await insert("ST-9002");
+    await waitFor(() => sent("ST-9002").length === 1);
+    await orders().updateOne({ _id: id }, { $set: { owner_phone: "", anonymizedAt: new Date() }, $unset: { owner_name: 1 } });
+    await wait(2500);
+    assert.equal(sent("ST-9002").length, 1);
+    await orders().updateOne({ _id: id }, { $set: { discounted_price: 900, owner_name: contacts.owner_name } });
+    await waitFor(() => sent("ST-9002").length === 2);
+    assert.equal(sent("ST-9002")[1].body.total, 900);
+    assert.equal(sent("ST-9002")[1].body.source_id, id.toHexString());
+  });
+
+  test("a test order and an order before the start date are not sent; a later test mark is", async () => {
+    await insert("ST-9003", { isTest: true });
+    await insert("ST-9004", {}, "2025-12-31T23:00:00+03:00");
+    const id = await insert("ST-9005");
+    await waitFor(() => sent("ST-9005").length === 1);
+    await orders().updateOne({ _id: id }, { $set: { isTest: true } });
+    await waitFor(() => sent("ST-9005").length === 2);
+    assert.equal(sent("ST-9005")[1].body.is_test, true);
+    assert.equal(sent("ST-9003").length, 0);
+    assert.equal(sent("ST-9004").length, 0);
+  });
+
+  test("receiver down: the order waits, retries slow down and it gets through", async () => {
+    answer = "drop";
+    await insert("ST-9006");
+    await waitFor(() => sent("ST-9006").length === 3, 15000);
+    const [a, b, c] = sent("ST-9006").map((call) => call.at);
+    assert.ok(c - b > b - a, "the second pause is longer than the first");
+    assert.equal((await fetch(`${API_URL}/health`)).status, 200);
+    answer = 200;
+    await waitFor(() => sent("ST-9006").length === 4, 15000);
+    await wait(2500);
+    assert.equal(sent("ST-9006").length, 4);
+  });
+
+  test("a refused order does not hold the others and is tried again when it changes", async () => {
+    answerFor = { "ST-9007": 422 };
+    const id = await insert("ST-9007", {}, "2026-12-20T12:00:00+03:00");
+    await insert("ST-9008", {}, "2026-12-20T13:00:00+03:00");
+    await waitFor(() => sent("ST-9008").length === 1);
+    await wait(2500);
+    assert.equal(sent("ST-9007").length, 1);
+    answerFor = {};
+    await orders().updateOne({ _id: id }, { $set: { discounted_price: 800 } });
+    await waitFor(() => sent("ST-9007").length === 2);
+  });
+
+  test("an order that breaks the receiver does not block the queue", async () => {
+    answerFor = { "ST-9009": 500 };
+    await insert("ST-9009", {}, "2026-12-20T12:00:00+03:00");
+    await insert("ST-9010", {}, "2026-12-20T13:00:00+03:00");
+    await waitFor(() => sent("ST-9010").length === 1, 15000);
+  });
+});
