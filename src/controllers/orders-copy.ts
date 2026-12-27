@@ -25,12 +25,36 @@ let comparedAt = 0;
 export const startOrdersCopy = () => {
   if (!ORDERS_COPY) return;
   const { intervalMs } = ORDERS_COPY;
-  const run = (): Promise<unknown> =>
-    copyOrders()
-      .catch((err) => console.error("Orders copy failed:", err instanceof Error ? err.name : "error"))
-      // The next pass is planned after this one ends: two passes never overlap.
-      .finally(() => setTimeout(run, intervalMs).unref());
+  const run = (): Promise<void> => pass().finally(() => setTimeout(run, intervalMs).unref());
   setTimeout(run, intervalMs).unref();
+};
+
+/**
+ * Sends the change at once instead of waiting for the next pass. Call it after the order is saved, without await:
+ * it starts after the current work and never throws, so the customer's request does not depend on the receiver.
+ */
+export const copyOrdersNow = () => {
+  if (ORDERS_COPY) setImmediate(() => void pass());
+};
+
+let running = false;
+let again = false;
+
+/** Two passes never overlap: a change that comes during a pass gets one more pass after it. */
+const pass = async (): Promise<void> => {
+  again = true;
+  if (running) return;
+  running = true;
+  try {
+    while (again) {
+      again = false;
+      await copyOrders();
+    }
+  } catch (err) {
+    console.error("Orders copy failed:", err instanceof Error ? err.name : "error");
+  } finally {
+    running = false;
+  }
 };
 
 /** One pass, oldest first. It stops when the receiver is unavailable: the rest stay in the queue. */

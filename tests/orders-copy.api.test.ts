@@ -115,7 +115,7 @@ describe("copies of orders", { skip: !COPY_URL && "set ORDERS_COPY_* for the API
     stub.close();
   });
 
-  test("constructor order: exact copy without the customer's data", async () => {
+  test("constructor order: exact copy with the customer", async () => {
     const id = await insert("ST-9001", {
       total_price: 5000, discounted_price: 4500, promocode: { name: "SPRING10" }, isShipping: true,
       order_details: [{
@@ -124,7 +124,9 @@ describe("copies of orders", { skip: !COPY_URL && "set ORDERS_COPY_* for the API
         lines: [{ color: "Белый", qty: 3, perItem: 1500, total: 4500, sizes: [{ name: "M", qty: 2 }, { name: "L", qty: 1 }] }],
         sides: [{ side: "front", method: "dtf", format: "A4", wCm: 20, hCm: 28, sourceDpi: 120 }],
       }],
-      print_files: [{ name: "Секрет Клиентов.png", title: "Секретный файл", kind: "client", side: "front", sizeBytes: 2048 }],
+      print_files: [{ name: "client-1.png", title: "Логотип.png", kind: "client", side: "front", item: 0, type: "image/png", sizeBytes: 2048, widthPx: 600, heightPx: 850 }],
+      // Unknown to the copy: must not be sent.
+      session_token: "hidden", payment_id: "hidden",
     });
     await waitFor(() => sent("ST-9001").length > 0);
     const [call] = sent("ST-9001");
@@ -142,20 +144,26 @@ describe("copies of orders", { skip: !COPY_URL && "set ORDERS_COPY_* for the API
       delivery: "delivery",
       delivery_cost: null,
       items: [{
-        garment: "Футболка Oversize", qty: 3, total: 4500,
-        lines: [{ color: "Белый", qty: 3, sizes: [["M", 2], ["L", 1]] }],
-        prints: [{ side: "front", method: "dtf", format: "A4", wCm: 20, hCm: 28 }],
+        garment: "Футболка Oversize", qty: 3, total: 4500, print_total: null, image: null, places: null,
+        lines: [{ color: "Белый", qty: 3, total: 4500, sizes: [["M", 2], ["L", 1]] }],
+        prints: [{ side: "front", method: "dtf", format: "A4", wCm: 20, hCm: 28, dpi: 120, price: null, name: "", file: null }],
       }],
-      files: [{ kind: "client", side: "front", sizeBytes: 2048 }],
+      files: [{ kind: "client", side: "front", sizeBytes: 2048, name: "Логотип.png", item: 0, type: "image/png", widthPx: 600, heightPx: 850, dpi: null }],
+      client: { name: "Секрет Клиентов", phone: "+79215550199", email: "secret-client@example.com", telegram: "@secret_client" },
+      comment: "Секретный комментарий",
+      address: "Казань, Секретная улица, 1",
+      paid: false,
+      roistat: null,
     });
-    assert.doesNotMatch(call.raw, /секрет|secret|5550199|казань|KZN1/i);
+    assert.doesNotMatch(call.raw, /hidden/);
   });
 
   test("catalog order: ordered sizes, short number, print size and delivery price", async () => {
     const id = await insert("", {
-      source: "cart", isShipping: true, shipping_price: 390,
+      source: "cart", isShipping: true, shipping_price: 390, isPayed: true, roistat: "12345",
+      owner_name: "Секрет Клиентов · @cart_client", owner_telegram: undefined, shipping_address: undefined,
       order_details: [{
-        name: "Худи", color: "Черный", qtyAll: 2, item_price: 9000,
+        name: "Худи", color: "Черный", qtyAll: 2, item_price: 9000, printPrice: 1600, back_print: "Принт на спине", image_url: "/local/photo.png",
         qty: [{ name: "S", qty: 13, userQty: 0 }, { name: "M", qty: 11, userQty: 2 }],
         prints: [{ file: "https://cdn.example.com/secret.png", name: "secret.png", size: "20x30", format: "A4", price: 800 }],
       }],
@@ -163,28 +171,32 @@ describe("copies of orders", { skip: !COPY_URL && "set ORDERS_COPY_* for the API
     await orders().updateOne({ _id: id }, { $unset: { order_number: 1 } });
     const number = id.toHexString().slice(-6).toUpperCase();
     await waitFor(() => sent(number).length > 0);
-    const { body, raw } = sent(number)[0];
+    const { body } = sent(number)[0];
     assert.equal(body.source, "catalog");
     assert.equal(body.full_total, null);
     assert.equal(body.delivery_cost, 390);
     assert.deepEqual(body.items, [{
-      garment: "Худи", qty: 2, total: 9000,
-      lines: [{ color: "Черный", qty: 2, sizes: [["M", 2]] }],
-      prints: [{ side: "", method: "", format: "A4", wCm: 20, hCm: 30 }],
+      garment: "Худи", qty: 2, total: 9000, print_total: 1600, image: null, places: "Спина: Принт на спине",
+      lines: [{ color: "Черный", qty: 2, total: null, sizes: [["M", 2]] }],
+      prints: [{ side: "", method: "", format: "A4", wCm: 20, hCm: 30, dpi: null, price: 800, name: "secret.png", file: "https://cdn.example.com/secret.png" }],
     }]);
-    assert.doesNotMatch(raw, /secret/i);
+    assert.deepEqual(body.client, { name: "Секрет Клиентов", phone: "+79215550199", email: "secret-client@example.com", telegram: "@cart_client" });
+    assert.equal(body.address, "Казань, пункт СДЭК KZN1, Секретный пункт");
+    assert.equal(body.paid, true);
+    assert.equal(body.roistat, "12345");
   });
 
-  test("sent once; a changed order is sent again, erased contacts change nothing", async () => {
+  test("sent once; a changed order is sent again, an erased one goes without the customer", async () => {
     const id = await insert("ST-9002");
     await waitFor(() => sent("ST-9002").length === 1);
     await orders().updateOne({ _id: id }, { $set: { owner_phone: "", anonymizedAt: new Date() }, $unset: { owner_name: 1 } });
-    await wait(2500);
-    assert.equal(sent("ST-9002").length, 1);
-    await orders().updateOne({ _id: id }, { $set: { discounted_price: 900, owner_name: contacts.owner_name } });
     await waitFor(() => sent("ST-9002").length === 2);
-    assert.equal(sent("ST-9002")[1].body.total, 900);
-    assert.equal(sent("ST-9002")[1].body.source_id, id.toHexString());
+    await wait(2500);
+    assert.equal(sent("ST-9002").length, 2);
+    const { body, raw } = sent("ST-9002")[1];
+    assert.equal(body.source_id, id.toHexString());
+    assert.deepEqual([body.client, body.comment, body.address], [null, null, null]);
+    assert.doesNotMatch(raw, /секрет|secret|5550199|казань/i);
   });
 
   test("a test order and an order before the start date are not sent; a later test mark is", async () => {

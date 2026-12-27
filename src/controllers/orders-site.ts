@@ -5,6 +5,7 @@ import { randomBytes } from "crypto";
 import Order from "../models/order";
 import ServerError from "../utils/server-error-class";
 import { isTestOrder } from "../utils/test-order";
+import { copyOrdersNow } from "./orders-copy";
 
 const text = Joi.string().trim().allow("").max(2000).default("");
 const count = Joi.number().min(0).required();
@@ -191,6 +192,7 @@ export const ingestSiteOrder = async (req: Request, res: Response, next: NextFun
       { $set: toOrder(body), $setOnInsert: { isTest: isTestOrder(body.contacts) } },
       { upsert: true }
     );
+    copyOrdersNow();
     return res.status(200).send({ ok: true, number: body.number, created: result.upsertedCount === 1 });
   } catch {
     return next(ServerError.error500());
