@@ -11,14 +11,14 @@ const CRM = {
   category: "52",
 };
 
-type Deal = { order: IOrder & { _id: unknown }; contactId: unknown; managerId: number; telegram: string; utm: unknown };
+type Deal = { order: IOrder & { _id: unknown }; contactId: unknown; managerId: number; telegram: string; utm: unknown; notes: string[] };
 
 /** Query of crm.deal.add for a catalog cart order: everything the manager needs is in the deal, not only in the admin. */
-export const orderDealQuery = ({ order, contactId, managerId, telegram, utm }: Deal): string => {
+export const orderDealQuery = ({ order, contactId, managerId, telegram, utm, notes }: Deal): string => {
   const fields: Record<string, string> = {
     TITLE: `Новый заказ с сайта${order.order_number ? ` № ${order.order_number}` : ""}`,
     ...(contactId ? { CONTACT_ID: String(contactId) } : {}),
-    COMMENTS: dealText(order, telegram),
+    COMMENTS: dealText(order, telegram, notes),
     OPPORTUNITY: String(orderSum(order)),
     ...(order.order_number ? { [CRM.orderNumber]: order.order_number } : {}),
     [CRM.roistatVisit]: String(order.roistat ?? ""),
@@ -38,7 +38,7 @@ const priceUnknown = (order: IOrder) => order.isShipping && order.shipping_price
 const rub = (n: number) => `${(Number(n) || 0).toLocaleString("ru-RU")} ₽`;
 
 /** COMMENTS is HTML: the customer's text is escaped, sections are separated by an empty line. */
-const dealText = (order: IOrder & { _id: unknown }, telegram: string): string => {
+const dealText = (order: IOrder & { _id: unknown }, telegram: string, notes: string[]): string => {
   const items = order.order_details;
   const qty = items.reduce((sum, item) => sum + item.qtyAll, 0);
   // The site adds the Telegram to the name for the mail; here it has its own line.
@@ -53,6 +53,7 @@ const dealText = (order: IOrder & { _id: unknown }, telegram: string): string =>
       title: `Итого${priceUnknown(order) ? " без доставки" : ""}: ${qty} шт, ${rub(orderSum(order))}`,
       lines: [promocodeLine(order), order.isShipping ? `Доставка: ${priceUnknown(order) ? "СДЭК не посчитал, рассчитай и сообщи клиенту" : rub(order.shipping_price ?? 0)}` : ""],
     },
+    ...(notes.length ? [{ title: "Проверь цену до счёта", lines: notes }] : []),
     {
       title: "Клиент",
       lines: [
